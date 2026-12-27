@@ -1,0 +1,16 @@
+name: Build Windows helper
+on:
+  workflow_dispatch:
+  push:
+    paths: ["helper/**", ".github/workflows/helper.yml"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r helper/requirements.txt pyinstaller
+      - run: pyinstaller --onefile --console --name MirrorLinkHelper --collect-submodules pynput --collect-submodules screeninfo --collect-submodules websockets helper/agent.py
+      - uses: actions/upload-artifact@v4
+        with: { name: MirrorLinkHelper, path: dist/MirrorLinkHelper.exe }
