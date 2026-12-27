@@ -1,0 +1,279 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>MirrorLink Viewer</title><link rel="stylesheet" href="/style.css">
+<style>
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+#gate{height:100%;display:grid;place-content:center;text-align:center;padding:24px;gap:10px}
+.code{font-size:48px;font-weight:700;letter-spacing:10px}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;background:#000}
+#stage{flex:1;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.bar{display:flex;gap:6px;padding:6px calc(6px + env(safe-area-inset-right)) 6px 6px;overflow-x:auto;background:var(--bg);flex:none}
+.bar button,.bar select{flex:none;padding:8px 11px;font-size:13px}
+#kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px}
+#stats{position:absolute;left:8px;top:8px;font-size:11px;background:#0009;padding:3px 8px;border-radius:6px;pointer-events:none}
+#again{position:absolute;inset:0;display:grid;place-content:center;background:#000a;font-size:18px}
+@media (orientation:landscape) and (max-height:500px){.bar{padding:3px 6px}.bar button,.bar select{padding:4px 9px}#keys button{padding:3px 8px}}
+#exit{position:absolute;right:8px;top:8px;opacity:.55;padding:4px 10px;font-size:12px}
+.immersive .bar{display:none}
+#sound{position:absolute;left:50%;bottom:16px;transform:translateX(-50%)}
+</style></head><body>
+<div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Scan another QR</a></div>
+<div id="app" class="hidden">
+  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="stats"></div><div id="again" class="hidden">Reconnecting…</div><button id="exit" class="hidden">✕ Bars</button><button id="sound" class="primary">🔊 Tap for sound</button></div>
+  <div class="bar hidden" id="keys"></div>
+  <div class="bar">
+    <span class="mute" id="perm" style="align-self:center;flex:none">View only</span>
+    <button id="mode" class="ctl">Touch mode</button>
+    <button id="kbBtn" class="ctl">⌨ Keyboard</button>
+    <select id="quality"><option value="smooth">Smooth</option><option value="balanced" selected>Balanced</option><option value="sharp">Sharp</option></select>
+    <button id="mute">Mute</button><button id="full">Full screen</button><button id="leave" class="danger">Disconnect</button>
+  </div>
+  <textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+<script src="/secure.js"></script>
+<script>
+const $ = id => document.getElementById(id), v = $('v'), stage = $('stage'), kb = $('kb');
+let pc, dc, control = false, trackpad = false, dead = false, cur = { x: .5, y: .5 };
+const [room, qrKid, qrRaw] = location.hash.slice(1).split('.');
+const ua = navigator.userAgent;
+const name = (/iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : 'Device') + ' · ' + (/Edg/.test(ua) ? 'Edge' : /Firefox/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari');
+// kept only in this tab, so a reload or locked phone can come back without scanning
+const load = () => { try { const r = JSON.parse(sessionStorage.getItem('resume')); return r?.room === room ? r : null; } catch { return null; } };
+let resume = load(), ws, attempt = 0, lostAt = 0, retryT, dropT, soundOn = false;
+
+function show(title, sub = '', code = '') { $('app').classList.add('hidden'); $('gate').classList.remove('hidden'); $('title').textContent = title; $('sub').textContent = sub; $('code').textContent = code; }
+function close() { clearTimeout(retryT); clearTimeout(dropT); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; } if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; } dc = null; setControl(false); }
+function end(msg) { dead = true; close(); resume = null; sessionStorage.removeItem('resume'); $('retry').classList.add('hidden'); show(msg, 'Scan the QR code on the laptop to connect again.'); }
+function lost() {
+  if (dead) return;
+  close();
+  if (!resume) return end('Connection lost');
+  lostAt ||= Date.now();
+  if (Date.now() - lostAt > 120000) { $('retry').classList.remove('hidden'); return show('Could not reconnect', 'Check the laptop is on and sharing.'); }
+  if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show('Reconnecting…');
+  retryT = setTimeout(connect, Math.min(8000, 500 * 2 ** attempt++));
+}
+$('retry').onclick = () => { $('retry').classList.add('hidden'); lostAt = 0; attempt = 0; show('Reconnecting…'); connect(); };
+
+async function connect() {
+  close();
+  if (!window.crypto?.subtle) return end('Open the site with https://');
+  const kid = resume?.kid || qrKid, raw = resume?.raw || qrRaw;
+  if (!room || !kid || !raw) return end('Invalid link');
+  const key = await importKey(raw), sid = randomHex(16), code = String(1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000);
+  const config = fetch('/config').then(r => r.json()).catch(() => ({ ice: [] }));
+  const sock = ws = new WebSocket(socketURL());
+  const say = async obj => { const box = await seal(key, kid, 'v', { ...obj, sid }); if (sock.readyState === 1) sock.send(JSON.stringify({ type: 'signal', box })); };
+  sock.onopen = async () => sock.send(JSON.stringify({ type: 'join', room, box: await seal(key, kid, 'v', { sid, name, code }) }));
+  sock.onclose = lost;
+  if (!resume) show('Allow on your laptop', 'Check that the laptop shows this same number.', code);
+  dropT = setTimeout(() => { if (resume) lost(); }, 15000);
+  let chain = Promise.resolve();
+  sock.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
+  async function handle(m) {
+    if (sock !== ws) return;
+    if (m.type === 'unknown') return end('This code has expired.');
+    if (m.type === 'full') return end('Too many devices are connected.');
+    if (m.type === 'away') return resume ? lost() : end('The laptop is not online.');
+    if (m.type !== 'signal' || m.box.kid !== kid) return;
+    const d = await unseal(key, 'h', m.box);
+    if (d.sid !== sid) return;
+    if (d.bye) return end(d.bye);
+    if (d.ice) return pc?.addIceCandidate(d.ice);
+    if (!d.sdp) return;
+    clearTimeout(dropT);
+    dropT = setTimeout(() => { if (pc?.connectionState !== 'connected') lost(); }, 20000);
+    const peer = pc = new RTCPeerConnection({ iceServers: (await config).ice });
+    peer.onicecandidate = e => e.candidate && say({ ice: e.candidate });
+    peer.onconnectionstatechange = () => {
+      const state = peer.connectionState;
+      clearTimeout(dropT);
+      if (state === 'connected') { attempt = 0; lostAt = 0; $('again').classList.add('hidden'); }
+      if (state === 'failed') lost();
+      if (state === 'disconnected') { $('again').classList.remove('hidden'); dropT = setTimeout(lost, 4000); }
+    };
+    const media = new MediaStream();
+    peer.ontrack = e => {
+      media.addTrack(e.track); v.srcObject = media; v.muted = !soundOn;
+      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); $('sound').classList.remove('hidden'); });
+      try { e.receiver.jitterBufferTarget = 0; } catch {}
+      if (e.track.kind === 'audio' && !soundOn) $('sound').classList.remove('hidden');
+      $('gate').classList.add('hidden'); $('app').classList.remove('hidden');
+    };
+    peer.ondatachannel = e => {
+      dc = e.channel;
+      dc.onopen = () => send({ t: 'quality', v: $('quality').value });
+      dc.onmessage = ev => {
+        const d = JSON.parse(ev.data);
+        if (d.t === 'perm') setControl(d.control);
+        if (d.t === 'resume') { resume = { room, kid: d.kid, raw: d.raw }; sessionStorage.setItem('resume', JSON.stringify(resume)); history.replaceState(null, '', `#${room}`); }
+      };
+    };
+    await peer.setRemoteDescription(d.sdp);
+    const a = await peer.createAnswer();
+    a.sdp = a.sdp.replace(/useinbandfec=1/g, 'useinbandfec=1;stereo=1;maxaveragebitrate=192000')
+      // start high so the picture is sharp from the first second
+      .replace(/a=fmtp:(\d+) (?=.*(profile-level-id|profile-id|level-idx))/g, 'a=fmtp:$1 x-google-start-bitrate=4000;')
+      .replace(/a=rtpmap:(\d+) VP8\/90000\r\n/g, '$&a=fmtp:$1 x-google-start-bitrate=4000\r\n');
+    await peer.setLocalDescription(a);
+    await say({ sdp: peer.localDescription });
+  }
+}
+addEventListener('online', () => resume && !dead && lost());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || dead) return;
+  awake();
+  if (resume && (!ws || ws.readyState > 1 || pc?.connectionState !== 'connected')) { attempt = 0; lostAt = 0; lost(); }
+});
+const send = m => dc?.readyState === 'open' && dc.send(JSON.stringify(m));
+function setControl(on) {
+  control = on; $('perm').textContent = on ? '● Control' : 'View only';
+  document.querySelectorAll('.ctl').forEach(b => (b.disabled = !on));
+  if (!on) { $('keys').classList.add('hidden'); kb.blur(); }
+}
+setControl(false);
+
+/* ---- zoom + coordinates ---- */
+let z = 1, tx = 0, ty = 0;
+const apply = () => { v.style.transformOrigin = '0 0'; v.style.transform = `translate(${tx}px,${ty}px) scale(${z})`; };
+function box() { // displayed video picture, in stage pixels before zoom
+  const W = stage.clientWidth, H = stage.clientHeight, s = Math.min(W / (v.videoWidth || 16), H / (v.videoHeight || 9));
+  const w = (v.videoWidth || 16) * s, h = (v.videoHeight || 9) * s;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+const clamp = n => Math.min(1, Math.max(0, n));
+function norm(px, py) {
+  const r = stage.getBoundingClientRect(), b = box();
+  return { x: clamp(((px - r.left - tx) / z - b.x) / b.w), y: clamp(((py - r.top - ty) / z - b.y) / b.h) };
+}
+const move = () => send({ t: 'move', ...cur });
+const click = (b = 'left') => { send({ t: 'down', b }); send({ t: 'up', b }); };
+
+/* ---- gestures ----
+   tap = click · hold = right click · drag = drag (touch) or move pointer (trackpad)
+   two fingers = scroll · pinch = zoom · trackpad: double-tap then drag = drag      */
+const pts = new Map();
+let start, moved, dragging, holdT, two, lastTap = 0, tapAt, pending;
+stage.addEventListener('pointerdown', e => {
+  if (e.target.tagName === 'BUTTON') return;
+  stage.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 1) {
+    start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY }; moved = false; dragging = false; two = null;
+    if (control && !trackpad) {
+      const again = tapAt && Date.now() - lastTap < 350 && Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) < 30;
+      cur = again ? tapAt.cur : norm(e.clientX, e.clientY); move();
+    }
+    if (control && trackpad && Date.now() - lastTap < 250) { send({ t: 'down', b: 'left' }); dragging = true; }
+    holdT = setTimeout(() => { if (!moved && control && !dragging) { click('right'); moved = true; navigator.vibrate?.(30); } }, 550);
+  } else if (pts.size === 2) {
+    clearTimeout(holdT); moved = true;
+    if (dragging) { send({ t: 'up', b: 'left' }); dragging = false; }
+    const [a, b] = [...pts.values()];
+    two = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, kind: null };
+  }
+});
+stage.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2 && two) {
+    const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const dx = cx - two.cx, dy = cy - two.cy;
+    if (!two.kind) { if (Math.abs(d - two.d) > 24) two.kind = 'zoom'; else if (Math.hypot(dx, dy) > 12) two.kind = control ? 'scroll' : 'zoom'; else return; }
+    if (two.kind === 'scroll') send({ t: 'scroll', dx: dx / 30, dy: dy / 30 });
+    else {
+      const r = stage.getBoundingClientRect(), nz = Math.min(5, Math.max(1, z * d / two.d)), k = nz / z;
+      tx = cx - r.left - (cx - r.left - tx) * k + dx; ty = cy - r.top - (cy - r.top - ty) * k + dy; z = nz;
+      tx = Math.min(0, Math.max(stage.clientWidth * (1 - z), tx)); ty = Math.min(0, Math.max(stage.clientHeight * (1 - z), ty)); apply();
+    }
+    two.d = d; two.cx = cx; two.cy = cy; return;
+  }
+  if (!control || pts.size !== 1 || two) return;
+  if (!moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) return;
+  if (!moved) { moved = true; clearTimeout(holdT); if (!trackpad) { send({ t: 'down', b: 'left' }); dragging = true; } }
+  if (trackpad) {
+    const b = box();
+    cur = { x: clamp(cur.x + (e.clientX - start.lx) * 1.6 / b.w), y: clamp(cur.y + (e.clientY - start.ly) * 1.6 / b.h) };
+    start.lx = e.clientX; start.ly = e.clientY;
+  } else cur = norm(e.clientX, e.clientY);
+  if (!pending) pending = requestAnimationFrame(() => { pending = 0; move(); });
+});
+function up(e) {
+  if (!pts.delete(e.pointerId)) return;
+  clearTimeout(holdT);
+  if (pts.size) return;
+  if (dragging) { move(); send({ t: 'up', b: 'left' }); dragging = false; }
+  else if (!moved && control && e.type === 'pointerup') { click(); lastTap = Date.now(); tapAt = { x: e.clientX, y: e.clientY, cur: { ...cur } }; }
+}
+stage.addEventListener('pointerup', up);
+stage.addEventListener('pointercancel', up);
+stage.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---- keyboard ---- */
+const mods = new Set();
+const releaseMods = () => { mods.forEach(k => { send({ t: 'keyup', k }); $('keys').querySelector(`[data-k="${k}"]`).classList.remove('on'); }); mods.clear(); };
+const tap = k => { send({ t: 'keydown', k }); send({ t: 'keyup', k }); releaseMods(); };
+[['esc','Esc'],['tab','Tab'],['ctrl','Ctrl'],['alt','Alt'],['shift','Shift'],['cmd','Win/⌘'],['left','←'],['up','↑'],['down','↓'],['right','→'],['enter','Enter'],['backspace','⌫'],['delete','Del']].forEach(([k, label]) => {
+  const b = document.createElement('button'); b.textContent = label; b.dataset.k = k;
+  b.onpointerdown = e => e.preventDefault(); // keep phone keyboard open
+  b.onclick = () => {
+    if (['ctrl', 'alt', 'shift', 'cmd'].includes(k)) {
+      if (mods.delete(k)) { send({ t: 'keyup', k }); b.classList.remove('on'); } else { mods.add(k); send({ t: 'keydown', k }); b.classList.add('on'); }
+    } else tap(k);
+  };
+  $('keys').append(b);
+});
+[['Copy', 'ctrl', 'c'], ['Paste', 'ctrl', 'v'], ['Undo', 'ctrl', 'z'], ['Switch app', 'alt', 'tab']].forEach(([label, mod, k]) => {
+  const b = document.createElement('button'); b.textContent = label;
+  b.onpointerdown = e => e.preventDefault();
+  b.onclick = () => { releaseMods(); send({ t: 'keydown', k: mod }); tap(k); send({ t: 'keyup', k: mod }); };
+  $('keys').append(b);
+});
+// Diffing the text box works with Android keyboards, autocorrect and Telugu/Hindi input.
+const PAD = '\u200b\u200b\u200b\u200b';
+let prev = PAD;
+const reset = () => { kb.value = PAD; prev = PAD; };
+kb.addEventListener('input', () => {
+  const a = [...prev], b = [...kb.value]; let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  for (let n = i; n < a.length; n++) tap('backspace');
+  const added = b.slice(i).join('').replace(/\u200b/g, '');
+  if (mods.size && added) { [...added].forEach(c => { send({ t: 'keydown', k: c }); send({ t: 'keyup', k: c }); }); releaseMods(); }
+  else added.split('\n').forEach((s, n) => { if (n) tap('enter'); if (s) send({ t: 'text', v: s }); });
+  prev = kb.value;
+  if (b.length < 2 || b.length > 200) reset();
+});
+$('kbBtn').onclick = () => { const show = $('keys').classList.toggle('hidden'); if (show) { releaseMods(); kb.blur(); } else { reset(); kb.focus(); } };
+
+/* ---- toolbar ---- */
+$('mode').onclick = () => { trackpad = !trackpad; $('mode').textContent = trackpad ? 'Trackpad mode' : 'Touch mode'; };
+$('quality').onchange = e => send({ t: 'quality', v: e.target.value });
+function sound(on) { soundOn = on; v.muted = !on; v.play().catch(() => {}); $('mute').textContent = on ? 'Mute' : 'Unmute'; $('sound').classList.add('hidden'); }
+$('sound').onclick = () => sound(true);
+$('mute').onclick = () => sound(v.muted);
+function immersive(on) { $('app').classList.toggle('immersive', on); $('exit').classList.toggle('hidden', !on); kb.blur(); z = 1; tx = ty = 0; apply(); }
+$('exit').onclick = () => immersive(false);
+$('full').onclick = async () => {
+  const el = document.documentElement;
+  if (document.fullscreenElement) return document.exitFullscreen();
+  if (el.requestFullscreen) { await el.requestFullscreen().catch(() => {}); screen.orientation?.lock?.('landscape').catch(() => {}); }
+  else immersive(true); // iPhone: keeps touch control working
+};
+addEventListener('resize', () => { z = 1; tx = ty = 0; apply(); });
+const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
+awake();
+$('leave').onclick = () => { send({ t: 'leave' }); setTimeout(() => end('Disconnected'), 200); };
+connect();
+let last;
+setInterval(async () => {
+  if (!pc || dead) return;
+  const s = await pc.getStats(); let vid, pair;
+  s.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video') vid = r; if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+  if (!vid) return;
+  const mbps = last ? ((vid.bytesReceived - last.b) * 8 / (vid.timestamp - last.t) / 1000).toFixed(1) : '0';
+  last = { b: vid.bytesReceived, t: vid.timestamp };
+  const relay = pair && s.get(pair.localCandidateId)?.candidateType === 'relay';
+  $('stats').textContent = `${vid.frameHeight || 0}p · ${Math.round(vid.framesPerSecond || 0)} fps · ${mbps} Mbps · ${Math.round((pair?.currentRoundTripTime || 0) * 1000)} ms · ${relay ? 'relay' : 'direct'}`;
+}, 1000);
+</script></body></html>
