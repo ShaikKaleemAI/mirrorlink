@@ -10,10 +10,14 @@ Any Node or Docker host with WebSocket support also works (a `Dockerfile` is inc
 
 ## Use it
 1. Laptop: open your site in Chrome or Edge and tap **Show my QR**.
-2. Phone: scan it and tap **Connect**.
+2. Other device (phone or another laptop): scan the QR, pick a photo of it, or type the 8-character code shown under it. Then tap **Connect**.
 3. Laptop: tap **Allow**, choose **Entire screen**, turn on system audio.
 
-## Control from the phone (Windows, one time)
+## Watching from another laptop
+Open the site, type the code and click **Connect**. Once control is allowed, your mouse, wheel and keyboard work on the
+shared laptop. Use full screen in Chrome or Edge to pass on Esc, Alt+Tab and the Windows key.
+
+## Control the shared laptop (Windows, one time)
 Allow control (or tap **Set up control**), tap **Download essential file** and open it. After the first time, **Start control app** on the site launches it. It installs what it needs
 (Python through winget if missing), then connects by itself. Windows may warn before opening it.
 Open the same file again whenever you want control. Close its window, or press Ctrl+Alt+Shift+Q, to stop.
@@ -30,7 +34,7 @@ The site hands short-lived relay credentials to its visitors, so watch your usag
 - Disconnect (either side) or Stop everything removes that approval.
 - Reloading the laptop page forgets all phones.
 - The helper stops instantly with Ctrl+Alt+Shift+Q.
-- Pairing messages are encrypted with a key that is only in the QR. You still have to trust whoever hosts
+- Pairing messages are encrypted with a key that is only in the QR (the typed code unlocks a locked copy of it). You still have to trust whoever hosts
   the website, because the host serves the code.
 
 ## Limits

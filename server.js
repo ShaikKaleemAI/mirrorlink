@@ -71,7 +71,11 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(path.resolve(__dirname, f[0])).pipe(res);
 });
 
-const rooms = new Map(); // room -> { host, owner, viewers: Map }
+const rooms = new Map(); // room -> { host, owner, viewers: Map, codes: [] }
+const codes = new Map(); // typed-code id -> locked box, only while the sender is online
+const forget = r => r.codes.forEach(c => codes.delete(c));
+const lookups = new Map(); // ip -> typed codes tried this minute
+setInterval(() => lookups.clear(), 60000);
 const ips = new Map();
 const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const bye = (ws, type) => { send(ws, { type }); ws.close(); };
@@ -90,7 +94,7 @@ wss.on('connection', (ws, req) => {
     clearInterval(limiter);
     ips.set(ip, ips.get(ip) - 1); if (!ips.get(ip)) ips.delete(ip);
     const r = rooms.get(room); if (!r) return;
-    if (role === 'host' && r.host === ws) { r.viewers.forEach(v => bye(v, 'away')); rooms.delete(room); }
+    if (role === 'host' && r.host === ws) { r.viewers.forEach(v => bye(v, 'away')); forget(r); rooms.delete(room); }
     if (role === 'viewer' && r.viewers.delete(id)) send(r.host, { type: 'left', id });
   });
   if (ips.get(ip) > MAX_PER_IP) return ws.close();
@@ -99,12 +103,19 @@ wss.on('connection', (ws, req) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (!role) {
+      if (m.type === 'lookup') {
+        lookups.set(ip, (lookups.get(ip) || 0) + 1);
+        if (lookups.get(ip) > 30) return bye(ws, 'slow');
+        const box = hex(m.id) && codes.get(m.id);
+        send(ws, box ? { type: 'found', box } : { type: 'unknown' });
+        return ws.close();
+      }
       if (!hex(m.room)) return ws.close();
       let r = rooms.get(m.room);
       if (m.type === 'host' && hex(m.owner)) {
         if (r && r.owner !== m.owner) return ws.close();
-        if (r) { r.viewers.forEach(v => bye(v, 'away')); r.host.terminate(); }
-        role = 'host'; room = m.room; rooms.set(room, { host: ws, owner: m.owner, viewers: new Map() });
+        if (r) { r.viewers.forEach(v => bye(v, 'away')); forget(r); r.host.terminate(); }
+        role = 'host'; room = m.room; rooms.set(room, { host: ws, owner: m.owner, viewers: new Map(), codes: [] });
         return send(ws, { type: 'ready' });
       }
       if (m.type === 'join') {
@@ -118,6 +129,12 @@ wss.on('connection', (ws, req) => {
     }
     const r = rooms.get(room); if (!r) return;
     if (role === 'viewer' && m.type === 'signal') send(r.host, { type: 'signal', id, box: m.box });
+    if (role === 'host' && m.type === 'code') {
+      if (!hex(m.id) || codes.has(m.id) || !m.box || JSON.stringify(m.box).length > 1000) return;
+      codes.set(m.id, m.box); r.codes.push(m.id);
+      while (r.codes.length > 2) codes.delete(r.codes.shift()); // the previous code lasts one more round
+      return;
+    }
     if (role === 'host') {
       const v = r.viewers.get(m.id); if (!v) return;
       if (m.type === 'signal') send(v, { type: 'signal', box: m.box });
