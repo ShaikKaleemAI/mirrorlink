@@ -15,7 +15,7 @@ from pynput.mouse import Button, Controller as Mouse
 from screeninfo import get_monitors
 
 mouse, keyboard = Mouse(), Keyboard()
-BUTTONS = {"left": Button.left, "right": Button.right}
+BUTTONS = {"left": Button.left, "right": Button.right, "middle": Button.middle}
 KEY_NAMES = ["esc", "tab", "ctrl", "alt", "shift", "cmd", "left", "up", "down", "right", "enter", "backspace", "delete",
              "caps_lock", "home", "end", "page_up", "page_down", "insert", "print_screen", "menu"] + [f"f{i}" for i in range(1, 13)]
 KEYS = {n: getattr(Key, n) for n in KEY_NAMES if hasattr(Key, n)}  # some keys do not exist on every system
