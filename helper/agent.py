@@ -1,5 +1,5 @@
 """MirrorLink control helper. Listens only on this laptop (127.0.0.1)."""
-import argparse, asyncio, json, os, secrets, socket, sys, webbrowser
+import argparse, asyncio, json, os, secrets, socket, sys, time, webbrowser
 from urllib.parse import urlsplit
 
 if sys.platform == "win32":  # use real pixels on scaled displays
@@ -23,9 +23,29 @@ held_keys, held_buttons = set(), set()
 scroll = [0.0, 0.0]
 
 
+_screen = [None, 0.0]
+carry = [0.0, 0.0]  # sub-pixel movement kept for the next step
+
+
 def screen():
-    mons = get_monitors()
-    return next((m for m in mons if m.is_primary), mons[0])
+    # listing monitors is slow, so do it every few seconds rather than on every movement
+    if _screen[0] is None or time.monotonic() - _screen[1] > 5:
+        mons = get_monitors()
+        _screen[:] = [next((m for m in mons if m.is_primary), mons[0]), time.monotonic()]
+    return _screen[0]
+
+
+async def report(ws):
+    """Tell the website where the pointer really is, including moves made with the laptop's own mouse."""
+    last = None
+    while True:
+        s = screen()
+        x, y = mouse.position
+        now = (round((x - s.x) / max(1, s.width - 1), 4), round((y - s.y) / max(1, s.height - 1), 4))
+        if now != last:
+            await ws.send(json.dumps({"t": "pos", "x": now[0], "y": now[1]}))
+            last = now
+        await asyncio.sleep(1 / 30)
 
 
 def release():
@@ -46,12 +66,14 @@ def handle(m):
         mouse.position = (s.x + round(x * (s.width - 1)), s.y + round(y * (s.height - 1)))
     elif t == "rel":
         s = screen()
-        dx = min(max(float(m["dx"]), -1), 1)
-        dy = min(max(float(m["dy"]), -1), 1)
-        x, y = mouse.position
-        x = min(max(x + round(dx * s.width), s.x), s.x + s.width - 1)
-        y = min(max(y + round(dy * s.width), s.y), s.y + s.height - 1)
-        mouse.position = (x, y)
+        carry[0] += min(max(float(m["dx"]), -1), 1) * s.width
+        carry[1] += min(max(float(m["dy"]), -1), 1) * s.width
+        step_x, step_y = int(carry[0]), int(carry[1])
+        if step_x or step_y:
+            carry[0] -= step_x
+            carry[1] -= step_y
+            x, y = mouse.position
+            mouse.position = (min(max(x + step_x, s.x), s.x + s.width - 1), min(max(y + step_y, s.y), s.y + s.height - 1))
     elif t in ("down", "up") and m.get("b") in BUTTONS:
         b = BUTTONS[m["b"]]
         if t == "down":
@@ -111,6 +133,7 @@ async def main():
 
     async def serve(ws, *_):
         nonlocal fails
+        reporter = None
         try:
             first = json.loads(await asyncio.wait_for(ws.recv(), 10))
             if fails >= 5 or not secrets.compare_digest(str(first.get("code", "")).encode(), code.encode()):
@@ -118,6 +141,7 @@ async def main():
                 await ws.close(4001, "wrong code")
                 return
             await ws.send('{"t":"ok"}')
+            reporter = asyncio.create_task(report(ws))
             async for raw in ws:
                 try:
                     handle(json.loads(raw))
@@ -126,6 +150,8 @@ async def main():
         except (websockets.ConnectionClosed, asyncio.TimeoutError, ValueError):
             pass  # a browser tab closed or sent nothing useful
         finally:
+            if reporter:
+                reporter.cancel()
             release()
 
     GlobalHotKeys({"<ctrl>+<alt>+<shift>+q": emergency_stop}).start()
