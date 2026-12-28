@@ -86,8 +86,8 @@ wss.on('connection', (ws, req) => {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim();
   ips.set(ip, (ips.get(ip) || 0) + 1);
   let room, role, id, count = 0;
-  ws.alive = true;
-  ws.on('pong', () => (ws.alive = true));
+  ws.missed = 0; // phones on weak networks answer late, so allow a few missed pings
+  ws.on('pong', () => (ws.missed = 0));
   const limiter = setInterval(() => (count = 0), 1000);
   ws.on('error', () => {});
   ws.on('close', () => {
@@ -143,5 +143,5 @@ wss.on('connection', (ws, req) => {
     }
   });
 });
-setInterval(() => wss.clients.forEach(ws => { if (!ws.alive) return ws.terminate(); ws.alive = false; ws.ping(); }), 15000);
+setInterval(() => wss.clients.forEach(ws => { if (ws.missed > 2) return ws.terminate(); ws.missed++; ws.ping(); }), 15000);
 server.listen(PORT, () => console.log(`MirrorLink listening on port ${PORT}`));
