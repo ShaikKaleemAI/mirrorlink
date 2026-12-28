@@ -13,3 +13,15 @@ async function unseal(key, from, box) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 const socketURL = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+
+// Typed codes: the code unlocks the same link the QR holds. The server only sees a hash-like id and a locked box.
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I to mix up
+const cleanCode = t => [...String(t).toUpperCase()].filter(c => CODE_CHARS.includes(c)).join('').slice(0, 8);
+const showCode = c => (c.length > 4 ? c.slice(0, 4) + '-' + c.slice(4) : c);
+const newShortCode = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => CODE_CHARS[b % 32]).join('');
+async function fromCode(code) {
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('mirrorlink-code-v1'), iterations: 300000 }, base, 384));
+  return { id: hexOf(bits.slice(0, 16)), key: await importKey(hexOf(bits.slice(16))) };
+}

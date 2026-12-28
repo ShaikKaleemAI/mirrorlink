@@ -4,6 +4,7 @@
 main{max-width:460px;margin:auto;padding:20px 16px;display:grid;gap:14px;text-align:center}
 header{display:flex;justify-content:space-between;align-items:center}
 #qr{background:#fff;border-radius:16px;padding:10px;width:min(280px,100%);margin:14px auto}#qr svg{width:100%;height:auto;display:block}
+#short{font:700 32px/1.4 ui-monospace,monospace;letter-spacing:4px;user-select:all}
 video{width:100%;border-radius:12px;background:#000;margin-bottom:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
 .dev{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--line);padding:12px 0 0;margin-top:12px;flex-wrap:wrap}
@@ -25,6 +26,8 @@ ol li.done{color:var(--fg)}ol li.done::before{content:"✓";color:var(--ok)}
 <section class="card">
   <h3>Scan with your phone</h3>
   <div id="qr"></div>
+  <p class="mute">or type this code on the other device</p>
+  <div id="short" aria-live="polite">····-····</div>
   <p id="relay" class="mute"></p>
   <details class="mute"><summary>Can't scan?</summary><p id="link"></p><button id="newqr">New QR code</button></details>
 </section>
@@ -106,7 +109,7 @@ async function join({ id, box }) {
     for (const [old, p] of peers) if (p.devKid === c.kid) { post({ type: 'close', id: old }); drop(old); }
     if (peers.size >= cfg.max) return post({ type: 'full', id });
     const restore = dev.control && Date.now() - dev.seen < 2 * 60e3 && ![...peers.values()].some(p => p.control);
-    return addPeer(c, restore);
+    return addPeer(c, restore, dev.want);
   }
   queue.push(c); nextRequest();
 }
@@ -120,6 +123,10 @@ async function newQR() {
   const code = qrcode(0, 'M'); code.addData(url); code.make();
   $('qr').innerHTML = code.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   $('link').textContent = url;
+  const typed = newShortCode(), { id, key } = await fromCode(typed);
+  if (qrKeys[0] !== q) return; // a newer code replaced this one meanwhile
+  post({ type: 'code', id, box: await seal(key, 'code', 'c', { link: `${room}.${q.kid}.${q.raw}` }) });
+  $('short').textContent = showCode(typed);
 }
 $('newqr').onclick = () => { qrKeys = []; newQR(); };
 setInterval(() => { if (qrKeys[0] && Date.now() - qrKeys[0].made > 120000) newQR(); }, 5000);
@@ -217,8 +224,15 @@ $('stop').onclick = stopAll;
 
 async function addPeer(c, control, want) {
   if (!stream) return;
+  // long-lived key for this phone only. It goes with the offer, so a phone whose first try fails can retry without a new scan
+  let back, devKid = devices.has(c.kid) ? c.kid : null;
+  if (!devKid) {
+    devKid = randomHex(8); const raw = randomHex(32);
+    devices.set(devKid, { key: await importKey(raw), seen: Date.now(), control: false, want });
+    back = { kid: devKid, raw };
+  }
   const pc = new RTCPeerConnection({ iceServers: cfg.ice });
-  const p = { ...c, pc, control, want, quality: 'auto', level: 3, devKid: devices.has(c.kid) ? c.kid : null };
+  const p = { ...c, pc, control, want, quality: 'auto', level: 3, devKid };
   peers.set(c.id, p);
   pc.onicecandidate = e => e.candidate && say(p, { ice: e.candidate });
   // a failed link is only dropped; the phone reconnects by itself
@@ -238,16 +252,7 @@ async function addPeer(c, control, want) {
   const fast = p.fast = pc.createDataChannel('mv', { ordered: false, maxRetransmits: 0 });
   p.at = { n: 0, x: 0, y: 0, an: 0 };
   fast.onmessage = e => { try { point(p, JSON.parse(e.data)); } catch {} };
-  dc.onopen = async () => {
-    // long-lived key for this phone only, sent inside the encrypted peer connection
-    if (!p.devKid) {
-      const kid = randomHex(8), raw = randomHex(32);
-      devices.set(kid, { key: await importKey(raw), seen: Date.now(), control: false });
-      p.devKid = kid;
-      dc.send(JSON.stringify({ t: 'resume', kid, raw }));
-    }
-    tune(p); tell(p); remember(); grant();
-  };
+  dc.onopen = () => { tune(p); tell(p); remember(); grant(); };
   dc.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'sync') { point(p, m.p); point(p, m.a); return; }
@@ -269,7 +274,7 @@ async function addPeer(c, control, want) {
   const offer = await pc.createOffer();
   offer.sdp = offer.sdp.replace(/useinbandfec=1/g, 'useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=192000');
   await pc.setLocalDescription(offer);
-  await say(p, { sdp: pc.localDescription });
+  await say(p, { sdp: pc.localDescription, resume: back });
   render();
 }
 const toHelper = (p, m) => p.control && agentOK && wholeScreen() && agent.send(JSON.stringify(m));
@@ -314,7 +319,7 @@ function remember() { peers.forEach(p => { const d = devices.get(p.devKid); if (
 setInterval(remember, 10000);
 function drop(id) {
   const p = peers.get(id); if (!p) return;
-  const d = devices.get(p.devKid); if (d) { d.control = p.control; d.seen = Date.now(); }
+  const d = devices.get(p.devKid); if (d) { d.control = p.control; d.want = p.want; d.seen = Date.now(); }
   if (p.control) release();
   peers.delete(id); p.track?.stop(); p.pc.close(); render();
 }

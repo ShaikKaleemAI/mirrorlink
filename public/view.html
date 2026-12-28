@@ -43,6 +43,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #dockR #pad{padding:6px}#dockTools{display:flex;gap:6px;margin:0 6px 6px}#dockTools button{flex:1;padding:3px;font-size:12px}
 .win.docked{display:none!important}
 #tools button{flex:1}
+.desktop #cursor{display:none}
 #cursor{position:absolute;left:0;top:0;width:14px;height:20px;pointer-events:none;will-change:transform;transform-origin:0 0;z-index:1}
 #mouseSet{position:fixed;inset:0;background:#0007;display:grid;align-items:end;justify-items:center;z-index:7}
 #mouseSet .card{width:min(440px,100%);max-height:100%;overflow:auto;display:grid;gap:10px;border-radius:20px 20px 0 0}
@@ -57,7 +58,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #sheet button{text-align:left;padding:10px 14px}#sheet span{display:block;font-size:12px;opacity:.7}
 #sound{position:absolute;left:50%;bottom:16px;transform:translateX(-50%)}
 </style></head><body>
-<div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="go" class="primary hidden" style="padding:14px 40px;font-size:17px">Connect</button><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Scan another QR</a></div>
+<div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="go" class="primary hidden" style="padding:14px 40px;font-size:17px">Connect</button><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Connect to another screen</a></div>
 <div id="app" class="hidden">
   <div id="main">
   <div id="dockL" class="hidden"></div>
@@ -112,11 +113,23 @@ const name = (/iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android
 // kept only in this tab, so a reload or locked phone can come back without scanning
 const load = () => { try { const r = JSON.parse(sessionStorage.getItem('resume')); return r?.room === room ? r : null; } catch { return null; } };
 let quality = 'auto';
+let fails = 0, linked = false, relayOff = false;
 let resume = load(), ws, attempt = 0, lostAt = 0, retryT, dropT, soundOn = false;
 
 function show(title, sub = '', code = '') { $('app').classList.add('hidden'); $('gate').classList.remove('hidden'); $('title').textContent = title; $('sub').textContent = sub; $('code').textContent = code; }
 function close() { clearTimeout(retryT); clearTimeout(dropT); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; } if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; } dc = fast = null; setControl(false); }
-function end(msg) { dead = true; close(); resume = null; sessionStorage.removeItem('resume'); $('retry').classList.add('hidden'); show(msg, 'Scan the QR code on the laptop to connect again.'); }
+function end(msg) { dead = true; close(); resume = null; sessionStorage.removeItem('resume'); $('retry').classList.add('hidden'); show(msg, 'Scan the QR code or type the code on the laptop to connect again.'); }
+function remember(r) { resume = { room, kid: r.kid, raw: r.raw }; sessionStorage.setItem('resume', JSON.stringify(resume)); history.replaceState(null, '', `#${room}`); }
+function showApp() {
+  if (pc?.connectionState !== 'connected' || v.videoWidth < 16 || $('gate').classList.contains('hidden')) return;
+  $('gate').classList.add('hidden'); $('app').classList.remove('hidden'); layout(); sync(); drawCursor();
+}
+v.addEventListener('resize', showApp); v.addEventListener('loadeddata', showApp);
+function unreachable() {
+  close(); $('again').classList.add('hidden'); $('retry').classList.remove('hidden');
+  show('Cannot reach the laptop', 'The two networks are blocking a direct connection. Put both devices on the same Wi-Fi or phone hotspot, then try again.'
+    + (relayOff ? ' To work across any network, this site needs a relay (TURN) server set up.' : ''));
+}
 function lost() {
   if (dead) return;
   close();
@@ -126,7 +139,7 @@ function lost() {
   if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show('Reconnecting…');
   retryT = setTimeout(connect, Math.min(8000, 500 * 2 ** attempt++));
 }
-$('retry').onclick = () => { $('retry').classList.add('hidden'); lostAt = 0; attempt = 0; show('Reconnecting…'); connect(); };
+$('retry').onclick = () => { $('retry').classList.add('hidden'); lostAt = 0; attempt = 0; fails = 0; show('Reconnecting…'); connect(); };
 
 async function connect() {
   close();
@@ -134,7 +147,7 @@ async function connect() {
   const kid = resume?.kid || qrKid, raw = resume?.raw || qrRaw;
   if (!room || !kid || !raw) return end('Invalid link');
   const key = await importKey(raw), sid = randomHex(16), code = String(1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000);
-  const config = fetch('/config').then(r => r.json()).catch(() => ({ ice: [] }));
+  const config = fetch('/config').then(r => r.json()).then(c => { relayOff = c.turn !== 'ready'; return c; }).catch(() => ({ ice: [] }));
   const sock = ws = new WebSocket(socketURL());
   const say = async obj => { const box = await seal(key, kid, 'v', { ...obj, sid }); if (sock.readyState === 1) sock.send(JSON.stringify({ type: 'signal', box })); };
   sock.onopen = async () => sock.send(JSON.stringify({ type: 'join', room, box: await seal(key, kid, 'v', { sid, name, code }) }));
@@ -155,14 +168,18 @@ async function connect() {
     if (d.ice) return pc?.addIceCandidate(d.ice);
     if (!d.sdp) return;
     clearTimeout(dropT);
-    dropT = setTimeout(() => { if (pc?.connectionState !== 'connected') lost(); }, 20000);
+    if (d.resume) remember(d.resume);
+    if (!linked) show('Connecting to the laptop…');
+    // a link that never once forms is a network problem, so say so instead of looping
+    const failed = () => (!linked && ++fails >= 2 ? unreachable() : lost());
+    dropT = setTimeout(() => { if (pc?.connectionState !== 'connected') failed(); }, 12000);
     const peer = pc = new RTCPeerConnection({ iceServers: (await config).ice });
     peer.onicecandidate = e => e.candidate && say({ ice: e.candidate });
     peer.onconnectionstatechange = () => {
       const state = peer.connectionState;
       clearTimeout(dropT);
-      if (state === 'connected') { attempt = 0; lostAt = 0; $('again').classList.add('hidden'); }
-      if (state === 'failed') lost();
+      if (state === 'connected') { linked = true; fails = 0; attempt = 0; lostAt = 0; $('again').classList.add('hidden'); showApp(); }
+      if (state === 'failed') failed();
       if (state === 'disconnected') { $('again').classList.remove('hidden'); dropT = setTimeout(lost, 4000); }
     };
     const media = new MediaStream();
@@ -171,7 +188,6 @@ async function connect() {
       v.play().catch(err => { if (err.name !== 'NotAllowedError') return; v.muted = true; v.play().catch(() => {}); $('sound').classList.remove('hidden'); });
       try { e.receiver.jitterBufferTarget = e.track.kind === 'video' ? 0 : 50; } catch {} // picture first, a little buffer for sound
       if (e.track.kind === 'audio') $('sound').classList.toggle('hidden', soundOn);
-      $('gate').classList.add('hidden'); $('app').classList.remove('hidden');
     };
     peer.ondatachannel = e => {
       if (e.channel.label === 'mv') {
@@ -187,8 +203,7 @@ async function connect() {
       dc.onmessage = ev => {
         const d = JSON.parse(ev.data);
         if (d.t === 'perm') { setControl(d.control); explain(d); }
-        if (d.t === 'resume') { resume = { room, kid: d.kid, raw: d.raw }; sessionStorage.setItem('resume', JSON.stringify(resume)); history.replaceState(null, '', `#${room}`); }
-      };
+              };
     };
     await peer.setRemoteDescription(d.sdp);
     const a = await peer.createAnswer();
@@ -268,7 +283,7 @@ const click = (b = 'left') => { send({ t: 'down', b }); send({ t: 'up', b }); };
 const pts = new Map();
 let start, moved, dragging, holdT, two, lastTap = 0, tapAt, pending;
 stage.addEventListener('pointerdown', e => {
-  if (e.target.tagName === 'BUTTON') return;
+  if (e.target.tagName === 'BUTTON' || e.pointerType === 'mouse') return;
   stage.setPointerCapture(e.pointerId);
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pts.size === 1) {
@@ -287,7 +302,7 @@ stage.addEventListener('pointerdown', e => {
   }
 });
 stage.addEventListener('pointermove', e => {
-  if (!pts.has(e.pointerId)) return;
+  if (e.pointerType === 'mouse' || !pts.has(e.pointerId)) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pts.size === 2 && two) {
     const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
@@ -321,6 +336,41 @@ function up(e) {
 stage.addEventListener('pointerup', up);
 stage.addEventListener('pointercancel', up);
 stage.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---- watching from a laptop or desktop: its own mouse and keyboard drive the other one ---- */
+const desktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const BTN = ['left', 'middle', 'right'], mouseHeld = new Set();
+function point(e) { cur = norm(e.clientX, e.clientY); move(); }
+stage.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && control) point(e); });
+stage.addEventListener('mousedown', e => {
+  if (!desktop || !control || e.sourceCapabilities?.firesTouchEvents || e.target.tagName === 'BUTTON' || !BTN[e.button]) return;
+  e.preventDefault(); point(e); mouseHeld.add(BTN[e.button]); send({ t: 'down', b: BTN[e.button] });
+});
+addEventListener('mouseup', e => { if (mouseHeld.delete(BTN[e.button])) send({ t: 'up', b: BTN[e.button] }); });
+stage.addEventListener('wheel', e => {
+  if (!control) return;
+  e.preventDefault();
+  const k = e.deltaMode ? 1 / 3 : 1 / 100;
+  send({ t: 'scroll', dx: -e.deltaX * k, dy: -e.deltaY * k });
+}, { passive: false });
+const NAMES = { Escape: 'esc', Tab: 'tab', Control: 'ctrl', Alt: 'alt', AltGraph: 'alt', Shift: 'shift', Meta: 'cmd', ArrowLeft: 'left', ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right', Enter: 'enter', Backspace: 'backspace', Delete: 'delete', CapsLock: 'caps_lock', Home: 'home', End: 'end', PageUp: 'page_up', PageDown: 'page_down', Insert: 'insert', PrintScreen: 'print_screen', ContextMenu: 'menu' };
+const typing = new Map(); // physical key -> what was pressed, so the release always matches
+const keyName = e => NAMES[e.key] || (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : [...e.key].length === 1 ? e.key : null);
+function keyEvent(e) {
+  if (!desktop || !control || /INPUT|TEXTAREA/.test(e.target.tagName) || !$('gate').classList.contains('hidden')) return;
+  const down = e.type === 'keydown', k = down ? keyName(e) : typing.get(e.code);
+  if (!k) return;
+  e.preventDefault();
+  if (down) typing.set(e.code, k); else typing.delete(e.code);
+  send({ t: down ? 'keydown' : 'keyup', k });
+}
+addEventListener('keydown', keyEvent); addEventListener('keyup', keyEvent);
+addEventListener('blur', () => { // never leave a key or button stuck down on the other laptop
+  typing.forEach(k => send({ t: 'keyup', k })); typing.clear();
+  mouseHeld.forEach(b => send({ t: 'up', b })); mouseHeld.clear();
+});
+// in full screen Chrome and Edge can also pass on Esc, Alt+Tab and the Windows key
+document.addEventListener('fullscreenchange', () => (document.fullscreenElement ? navigator.keyboard?.lock?.().catch(() => {}) : navigator.keyboard?.unlock?.()));
 
 /* ---- mouse pad: moves the laptop pointer relative to where it is ---- */
 const surface = $('surface'), wheel = $('wheel'), fingers = new Map();
@@ -441,6 +491,7 @@ document.querySelectorAll('.win').forEach(win => {
 layout(); arrange();
 try { opt = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('mouse')) }; } catch {}
 applyOpt();
+if (matchMedia('(hover: hover) and (pointer: fine)').matches) { document.body.classList.add('desktop'); $('padWin').classList.add('hidden'); }
 $('padBtn').onclick = $('railMouse').onclick = () => showWin('padWin', $('padWin').classList.contains('hidden'));
 $('railKey').onclick = () => $('kbBtn').click();
 $('railQ').onclick = () => $('qBtn').click();
