@@ -77,7 +77,7 @@ const say = async (c, obj) => post({ type: 'signal', id: c.id, box: await seal(c
 function connect() {
   ws = new WebSocket(socketURL());
   ws.onopen = () => post({ type: 'host', room, owner });
-  ws.onclose = () => { $('status').textContent = 'Reconnecting…'; [...peers.keys()].forEach(drop); queue = []; $('ask').close(); setTimeout(connect, 2000); };
+  ws.onclose = () => { $('status').textContent = 'Reconnecting…'; [...peers].forEach(([id, p]) => p.pc.connectionState === 'connected' || drop(id)); queue = []; $('ask').close(); setTimeout(connect, 2000); };
   let chain = Promise.resolve();
   ws.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
 }
@@ -85,7 +85,8 @@ async function handle(m) {
   if (m.type === 'ready') { $('status').textContent = '● Online'; await newQR(); }
   if (m.type === 'join') await join(m);
   if (m.type === 'left') {
-    drop(m.id);
+    // losing the server link does not end a stream that is still working
+    if (peers.get(m.id)?.pc.connectionState !== 'connected') drop(m.id);
     const i = queue.findIndex(q => q.id === m.id);
     if (i >= 0) { queue.splice(i, 1); if (i === 0) { $('ask').close(); nextRequest(); } }
   }
@@ -236,7 +237,14 @@ async function addPeer(c, control, want) {
   peers.set(c.id, p);
   pc.onicecandidate = e => e.candidate && say(p, { ice: e.candidate });
   // a failed link is only dropped; the phone reconnects by itself
-  pc.onconnectionstatechange = () => { if (['connected', 'failed'].includes(pc.connectionState)) idle(); if (pc.connectionState === 'failed') { post({ type: 'close', id: c.id }); drop(c.id); } else render(); };
+  pc.onconnectionstatechange = () => {
+    clearTimeout(p.goneT);
+    const state = pc.connectionState;
+    if (['connected', 'failed'].includes(state)) idle();
+    if (state === 'failed') { post({ type: 'close', id: c.id }); drop(c.id); return; }
+    if (state === 'disconnected') p.goneT = setTimeout(() => drop(c.id), 20000);
+    render();
+  };
   // each phone gets its own copy of the video so its quality setting is independent
   stream.getTracks().forEach(t => {
     if (t.kind !== 'video') return pc.addTrack(t, new MediaStream());
@@ -253,6 +261,7 @@ async function addPeer(c, control, want) {
   p.at = { n: 0, x: 0, y: 0, an: 0 };
   fast.onmessage = e => { try { point(p, JSON.parse(e.data)); } catch {} };
   dc.onopen = () => { tune(p); tell(p); remember(); grant(); };
+  dc.onclose = () => { if (peers.get(c.id) === p) drop(c.id); }; // the phone closed the page
   dc.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'sync') { point(p, m.p); point(p, m.a); return; }
@@ -317,16 +326,18 @@ const tell = p => p.dc?.readyState === 'open' && p.dc.send(JSON.stringify({ t: '
 function release() { agentOK && agent.send('{"t":"release"}'); }
 function remember() { peers.forEach(p => { const d = devices.get(p.devKid); if (d) { d.control = p.control; d.seen = Date.now(); } }); }
 setInterval(remember, 10000);
-function drop(id) {
+function drop(id, wait = 0) {
   const p = peers.get(id); if (!p) return;
   const d = devices.get(p.devKid); if (d) { d.control = p.control; d.want = p.want; d.seen = Date.now(); }
   if (p.control) release();
-  peers.delete(id); p.track?.stop(); p.pc.close(); render();
+  peers.delete(id); clearTimeout(p.goneT); p.track?.stop(); setTimeout(() => p.pc.close(), wait); render();
 }
 // removes the device for good
 async function kick(id, reason) {
   const p = peers.get(id); if (!p) return;
-  drop(id);
+  // told directly as well, in case the server link is down at this moment
+  if (p.dc?.readyState === 'open') p.dc.send(JSON.stringify({ t: 'bye', reason }));
+  drop(id, 500);
   devices.delete(p.devKid);
   await refuse(p, reason);
 }

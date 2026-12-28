@@ -30,7 +30,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 .bar button,.bar select{flex:none;padding:8px 11px;font-size:13px}
 #kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px}
 #stats{position:absolute;left:8px;top:8px;font-size:11px;background:#0009;padding:3px 8px;border-radius:6px;pointer-events:none}
-#again{position:absolute;inset:0;display:grid;place-content:center;background:#000a;font-size:18px}
+#again{position:absolute;left:50%;top:44px;transform:translateX(-50%);white-space:nowrap;background:#000b;padding:4px 14px;border-radius:20px;font-size:13px;pointer-events:none}
 @media (orientation:landscape) and (max-height:500px){.bar{padding:3px 6px}.bar button,.bar select{padding:4px 9px}}
 #rail{position:absolute;right:6px;top:4px;display:flex;gap:6px;z-index:5}
 #rail button{width:36px;height:36px;padding:0;font-size:16px;border-radius:50%;background:#151923cc}
@@ -130,12 +130,17 @@ function unreachable() {
   show('Cannot reach the laptop', 'The two networks are blocking a direct connection. Put both devices on the same Wi-Fi or phone hotspot, then try again.'
     + (relayOff ? ' To work across any network, this site needs a relay (TURN) server set up.' : ''));
 }
+// video and control go straight between the devices, so a working stream is left alone when the server link hiccups
+const alive = () => pc?.connectionState === 'connected';
+let pillT;
 function lost() {
   if (dead) return;
+  clearTimeout(pillT);
   close();
   if (!resume) return end('Connection lost');
   lostAt ||= Date.now();
-  if (Date.now() - lostAt > 120000) { $('retry').classList.remove('hidden'); return show('Could not reconnect', 'Check the laptop is on and sharing.'); }
+  if (Date.now() - lostAt > 120000) { $('retry').classList.remove('hidden'); return show('Could not reconnect', 'Check the laptop is on and sharing, and put both devices on the same Wi-Fi.'); }
+  $('again').textContent = attempt > 2 ? 'Still trying. Same Wi-Fi works best' : 'Reconnecting…';
   if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show('Reconnecting…');
   retryT = setTimeout(connect, Math.min(8000, 500 * 2 ** attempt++));
 }
@@ -151,16 +156,16 @@ async function connect() {
   const sock = ws = new WebSocket(socketURL());
   const say = async obj => { const box = await seal(key, kid, 'v', { ...obj, sid }); if (sock.readyState === 1) sock.send(JSON.stringify({ type: 'signal', box })); };
   sock.onopen = async () => sock.send(JSON.stringify({ type: 'join', room, box: await seal(key, kid, 'v', { sid, name, code }) }));
-  sock.onclose = lost;
+  sock.onclose = () => { if (sock === ws && !alive()) lost(); };
   if (!resume) show('Allow on your laptop', 'Check that the laptop shows this same number.', code);
-  dropT = setTimeout(() => { if (resume) lost(); }, 15000);
+  dropT = setTimeout(() => { if (resume) lost(); }, 40000); // a sleeping free server takes a while to wake
   let chain = Promise.resolve();
   sock.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
   async function handle(m) {
     if (sock !== ws) return;
     if (m.type === 'unknown') return end('This code has expired.');
     if (m.type === 'full') return end('Too many devices are connected.');
-    if (m.type === 'away') return resume ? lost() : end('The laptop is not online.');
+    if (m.type === 'away') return alive() ? null : resume ? lost() : end('The laptop is not online.');
     if (m.type !== 'signal' || m.box.kid !== kid) return;
     const d = await unseal(key, 'h', m.box);
     if (d.sid !== sid) return;
@@ -177,10 +182,14 @@ async function connect() {
     peer.onicecandidate = e => e.candidate && say({ ice: e.candidate });
     peer.onconnectionstatechange = () => {
       const state = peer.connectionState;
-      clearTimeout(dropT);
+      clearTimeout(dropT); clearTimeout(pillT);
       if (state === 'connected') { linked = true; fails = 0; attempt = 0; lostAt = 0; $('again').classList.add('hidden'); showApp(); }
       if (state === 'failed') failed();
-      if (state === 'disconnected') { $('again').classList.remove('hidden'); dropT = setTimeout(lost, 4000); }
+      // short gaps heal by themselves: stay quiet, and only start over if it really is gone
+      if (state === 'disconnected') {
+        pillT = setTimeout(() => { $('again').textContent = 'Weak network…'; $('again').classList.remove('hidden'); }, 3000);
+        dropT = setTimeout(lost, 12000);
+      }
     };
     const media = new MediaStream();
     peer.ontrack = e => {
@@ -199,9 +208,11 @@ async function connect() {
         return;
       }
       dc = e.channel; mx = my = seq = 0;
+      dc.onclose = () => { if (pc === peer) lost(); };
       dc.onopen = () => send({ t: 'quality', v: quality });
       dc.onmessage = ev => {
         const d = JSON.parse(ev.data);
+        if (d.t === 'bye') return end(d.reason);
         if (d.t === 'perm') { setControl(d.control); explain(d); }
               };
     };
@@ -215,11 +226,11 @@ async function connect() {
     await say({ sdp: peer.localDescription });
   }
 }
-addEventListener('online', () => resume && !dead && lost());
+addEventListener('online', () => resume && !dead && !alive() && lost());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || dead) return;
   awake();
-  if (resume && (!ws || ws.readyState > 1 || pc?.connectionState !== 'connected')) { attempt = 0; lostAt = 0; lost(); }
+  if (resume && !alive()) { attempt = 0; lostAt = 0; lost(); }
 });
 let fast, mx = 0, my = 0, seq = 0, absolute = false, touched = 0, settleT;
 const put = (ch, m) => ch?.readyState === 'open' && ch.send(JSON.stringify(m));
