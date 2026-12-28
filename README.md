@@ -9,15 +9,14 @@ Laptop screen and sound on your phone. Open the hosted website, scan the QR, all
 Any Node or Docker host with WebSocket support also works (a `Dockerfile` is included). Run one instance.
 
 ## Use it
-1. Sender (laptop): open your site in Chrome or Edge, click **Show my QR**, then **Start sharing**, pick **Entire screen**, tick system audio.
-2. Receiver: open the site, scan the QR, check the number matches, click **Allow** on the laptop.
+1. Laptop: open your site in Chrome or Edge and tap **Show my QR**.
+2. Phone: scan it and tap **Connect**.
+3. Laptop: tap **Allow**, choose **Entire screen**, turn on system audio.
 
-## Control from the phone (optional)
-Browsers cannot move the mouse or type, so this needs one small app on the laptop.
-1. On GitHub open **Actions > Build Windows helper > Run workflow**. When it finishes, download **MirrorLinkHelper** and unzip it.
-2. Double-click it and paste your site address. Windows may warn that the app is unsigned.
-3. Enter its code on the website, click **Connect helper**, then **Give control**.
-If the browser asks to access apps or devices on your local network, click Allow. Close the helper to stop control.
+## Control from the phone (Windows, one time)
+Allow control (or tap **Set up control**), tap **Download essential file** and open it. After the first time, **Start control app** on the site launches it. It installs what it needs
+(Python through winget if missing), then connects by itself. Windows may warn before opening it.
+Open the same file again whenever you want control. Close its window, or press Ctrl+Alt+Shift+Q, to stop.
 
 ## Mobile data or strict networks (recommended)
 Add a relay so phones connect from anywhere. In the Cloudflare dashboard open Realtime > TURN, create a key,

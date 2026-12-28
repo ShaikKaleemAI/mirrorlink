@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm install --omit=dev
 COPY server.js ./
 COPY public ./public
+COPY helper ./helper
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

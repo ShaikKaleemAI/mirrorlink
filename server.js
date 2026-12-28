@@ -8,6 +8,7 @@ const files = {
   '/': ['public/home.html', 'text/html'], '/share': ['public/index.html', 'text/html'],
   '/jsqr.js': [require.resolve('jsqr'), 'text/javascript'], '/view': ['public/view.html', 'text/html'],
   '/style.css': ['public/style.css', 'text/css'], '/secure.js': ['public/secure.js', 'text/javascript'],
+  '/agent.py': ['helper/agent.py', 'text/plain'], '/requirements.txt': ['helper/requirements.txt', 'text/plain'],
   '/qr.js': [require.resolve('qrcode-generator'), 'text/javascript'],
 };
 
@@ -36,6 +37,32 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.stringify({ ice: await iceServers(), turn, max: MAX_VIEWERS });
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(body);
+  }
+  // one-click control setup: a script that already knows this site's address
+  if (url === '/control.bat') {
+    const host = String(req.headers.host || '');
+    if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) { res.writeHead(400); return res.end(); }
+    const site = `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0] === 'https' ? 'https' : 'http'}://${host}`;
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="MirrorLink-Control.bat"', 'Cache-Control': 'no-store' });
+    return res.end([
+      '@echo off', 'title MirrorLink control - close this window to stop control',
+      `set "SITE=${site}"`, 'set "DIR=%LOCALAPPDATA%\\MirrorLink"', 'set PY=py -3',
+      '%PY% --version >nul 2>&1 || set PY=python',
+      '%PY% --version >nul 2>&1 && goto :havepy', 'echo Python is needed once. Installing it...',
+      'winget install -e --id Python.Python.3.12 --scope user',
+      'set PY="%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe"',
+      '%PY% --version >nul 2>&1 || (echo Install Python from python.org, then open this file again. & pause & exit /b)',
+      ':havepy', 'if not exist "%DIR%" mkdir "%DIR%"',
+      // keep a copy and let the website start it next time (mirrorlink:// passes nothing to the script)
+      'copy /y "%~f0" "%DIR%\\start.bat" >nul 2>&1',
+      'reg add "HKCU\\Software\\Classes\\mirrorlink" /ve /d "URL:MirrorLink" /f >nul',
+      'reg add "HKCU\\Software\\Classes\\mirrorlink" /v "URL Protocol" /d "" /f >nul',
+      'reg add "HKCU\\Software\\Classes\\mirrorlink\\shell\\open\\command" /ve /d "\\"%DIR%\\start.bat\\"" /f >nul',
+      'cd /d "%DIR%"', 'echo Getting ready...',
+      'curl -fsSL "%SITE%/agent.py" -o agent.py || goto :fail', 'curl -fsSL "%SITE%/requirements.txt" -o requirements.txt || goto :fail',
+      '%PY% -m pip install -q -r requirements.txt || goto :fail',
+      '%PY% agent.py --origin %SITE% --open %SITE%', 'pause', 'exit /b', ':fail', 'echo Setup failed. Check your internet connection and try again.', 'pause', '',
+    ].join('\r\n'));
   }
   const f = Object.hasOwn(files, url) && files[url];
   if (!f) { res.writeHead(404); return res.end('Not found'); }
