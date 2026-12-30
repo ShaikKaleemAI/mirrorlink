@@ -120,8 +120,11 @@ function myLaptops() {
 myLaptops(); addEventListener('pageshow', myLaptops);
 $('show').onclick = () => {
   const ua = navigator.userAgent;
-  if (/Android/i.test(ua) || !navigator.mediaDevices?.getDisplayMedia) {
-    $('cant').textContent = 'This browser cannot share its screen. Open this site on a laptop or desktop to send. You can still scan and watch here.';
+  // phone browsers cannot capture their screen: Android gets the app, others a plain explanation
+  if (/Android/i.test(ua)) { stop(); location.href = '/phone'; return; }
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    $('cant').textContent = /iPhone|iPad/.test(ua) ? 'iPhone and iPad cannot share their screen this way. You can still scan and watch here.'
+      : 'This browser cannot share its screen. Open this site on a laptop or desktop to send. You can still scan and watch here.';
     return;
   }
   stop(); location.href = '/share';

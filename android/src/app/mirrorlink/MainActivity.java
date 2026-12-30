@@ -1,0 +1,322 @@
+package app.mirrorlink;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import java.util.HashMap;
+import java.util.Map;
+
+public class MainActivity extends Activity {
+    private static final int BG = 0xff0e1116, CARD = 0xff181d25, TEXT = 0xffeef1f6, MUTE = 0xff9aa4b2, ACCENT = 0xff4f8cff, RED = 0xffd9534f;
+    private EditText address;
+    private Button start, control;
+    private LinearLayout live, peers, saved, setup;
+    private ImageView qr;
+    private TextView code, status, controlNote;
+    private String drawn = "", savedShown = null, peersShown = null;
+    private AlertDialog dialog;
+    private String dialogFor = "";
+
+    private SharedPreferences prefs() { return getSharedPreferences("mirrorlink", MODE_PRIVATE); }
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root = column();
+        root.setPadding(dp(16), dp(20), dp(16), dp(32));
+        root.addView(label("MirrorLink", 26, TEXT, true));
+        root.addView(label("Share this phone's screen and control it from another device.", 14, MUTE, false));
+
+        setup = card(root);
+        setup.addView(label("Your MirrorLink website", 14, MUTE, false));
+        address = new EditText(this);
+        address.setTextColor(TEXT);
+        address.setHintTextColor(MUTE);
+        address.setHint("https://your-site.onrender.com");
+        address.setSingleLine(true);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(prefs().getString("site", ""));
+        setup.addView(address);
+        start = button("Share my screen", ACCENT);
+        start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
+        root.addView(start, spaced());
+
+        live = card(root);
+        status = label("", 15, TEXT, true);
+        status.setGravity(Gravity.CENTER);
+        live.addView(status);
+        qr = new ImageView(this);
+        qr.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams square = new LinearLayout.LayoutParams(dp(250), dp(250));
+        square.gravity = Gravity.CENTER;
+        square.topMargin = dp(10);
+        live.addView(qr, square);
+        code = label("", 30, TEXT, true);
+        code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        code.setGravity(Gravity.CENTER);
+        live.addView(code);
+        TextView how = label("Scan the QR code, or open the website on the other device and type this code.", 13, MUTE, false);
+        how.setGravity(Gravity.CENTER);
+        live.addView(how);
+        peers = column();
+        live.addView(peers, spaced());
+
+        LinearLayout c = card(root);
+        controlNote = label("", 14, TEXT, false);
+        c.addView(controlNote);
+        control = button("Open Accessibility settings", 0xff2b3444);
+        control.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } });
+        c.addView(control, spaced());
+
+        saved = card(root);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.addView(root);
+        setContentView(scroll);
+        link(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); link(i); }
+
+    // the website opens the app with its own address, so it does not have to be typed
+    private void link(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u == null || !"mirrorlinkphone".equals(u.getScheme())) return;
+        final String site = clean(u.getQueryParameter("site"));
+        if (site == null || site.equals(clean(address.getText().toString()))) return;
+        // any web page can open this link, so the person confirms a new address
+        new AlertDialog.Builder(this).setTitle("Use this website?").setMessage(site + "\n\nContinue only if this is your MirrorLink website.")
+                .setPositiveButton("Use it", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    address.setText(site);
+                    prefs().edit().putString("site", site).apply();
+                } }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static String clean(String s) {
+        if (s == null) return null;
+        s = s.trim();
+        if (s.isEmpty()) return null;
+        if (!s.contains("://")) s = "https://" + s;
+        Uri u = Uri.parse(s);
+        if (u.getHost() == null || !("https".equals(u.getScheme()) || "http".equals(u.getScheme()))) return null;
+        return u.getScheme() + "://" + u.getEncodedAuthority();
+    }
+
+    private void toggle() {
+        if (ShareService.instance != null) { stopService(new Intent(this, ShareService.class)); return; }
+        String site = clean(address.getText().toString());
+        if (site == null) { address.setError("Type your website's address"); return; }
+        address.setText(site);
+        prefs().edit().putString("site", site).apply();
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 3);
+        MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        Intent ask = m.createScreenCaptureIntent();
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14 offers "a single app", but control needs the whole screen, so ask for that
+            try {
+                Class<?> config = Class.forName("android.media.projection.MediaProjectionConfig");
+                ask = (Intent) MediaProjectionManager.class.getMethod("createScreenCaptureIntent", config)
+                        .invoke(m, config.getMethod("createConfigForDefaultDisplay").invoke(null));
+            } catch (Exception e) { android.util.Log.w("MirrorLink", "whole screen", e); }
+        }
+        startActivityForResult(ask, 1);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != 1 || result != RESULT_OK || data == null) return;
+        Intent i = new Intent(this, ShareService.class).setAction("start").putExtra("permission", data).putExtra("site", prefs().getString("site", ""));
+        if (Build.VERSION.SDK_INT >= 26) {
+            try { Context.class.getMethod("startForegroundService", Intent.class).invoke(this, i); }
+            catch (Exception e) { startService(i); }
+        } else startService(i);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        final Runnable r = new Runnable() { public void run() { runOnUiThread(new Runnable() { public void run() { render(); } }); } };
+        ShareService.onChange = r;
+        render();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        ShareService.onChange = null;
+    }
+
+    private void render() {
+        ShareService s = ShareService.instance;
+        Host host = s == null ? null : s.host();
+        boolean on = host != null;
+        start.setText(on ? "Stop sharing" : "Share my screen");
+        tint(start, on ? RED : ACCENT);
+        setup.setVisibility(on ? View.GONE : View.VISIBLE);
+        live.setVisibility(on ? View.VISIBLE : View.GONE);
+        controlNote.setText(ControlService.instance != null
+                ? "✓ Remote control is on. Devices you allow can tap, swipe and type. You can switch it off in Accessibility settings."
+                : "Remote control is off. To let an allowed device tap, swipe and type: open Accessibility settings, choose MirrorLink control and turn it on."
+                + (Build.VERSION.SDK_INT >= 33 ? "\n\nIf Android says \"Restricted setting\": open this app's info page, tap ⋮ at the top, choose \"Allow restricted settings\", then try again." : ""));
+        control.setVisibility(ControlService.instance != null ? View.GONE : View.VISIBLE);
+        if (!on) {
+            saved.setVisibility(View.GONE);
+            savedShown = peersShown = null;
+            drawn = "";
+            if (dialog != null) dialog.dismiss();
+            dialogFor = "";
+            return;
+        }
+        final Host h = host;
+        Host.View v = host.view();
+        status.setText(v.online ? v.peers.isEmpty() ? "Ready to connect" : "Sharing" : "Connecting to your website… the first time can take a minute");
+        qr.setVisibility(v.link.isEmpty() ? View.GONE : View.VISIBLE);
+        code.setText(v.shortCode);
+        if (!v.link.equals(drawn) && !v.link.isEmpty()) qr.setImageBitmap(picture(drawn = v.link));
+
+        StringBuilder key = new StringBuilder();
+        for (String[] p : v.peers) key.append(p[0]).append(p[1]).append(p[2]);
+        if (!key.toString().equals(peersShown)) {
+            peersShown = key.toString();
+            peers.removeAllViews();
+            for (final String[] p : v.peers)
+                peers.addView(row(p[1], p[2].equals("control") ? "can control" : "view only", "Disconnect", new View.OnClickListener() {
+                    public void onClick(View x) { h.kick(p[0]); }
+                }));
+        }
+        key = new StringBuilder("#");
+        for (String[] p : v.saved) key.append(p[0]);
+        if (!key.toString().equals(savedShown)) {
+            savedShown = key.toString();
+            saved.removeAllViews();
+            saved.addView(label("Always allowed devices", 14, MUTE, false));
+            for (final String[] p : v.saved)
+                saved.addView(row(p[1], p[2].equals("control") ? "can control" : "view only", "Remove", new View.OnClickListener() {
+                    public void onClick(View x) { h.forget(p[0]); }
+                }));
+        }
+        saved.setVisibility(v.saved.isEmpty() ? View.GONE : View.VISIBLE);
+        ask(host, v.request);
+    }
+
+    private void ask(final Host host, final Host.Request r) {
+        String id = r == null ? "" : r.id;
+        if (id.equals(dialogFor)) return;
+        if (dialog != null) dialog.dismiss();
+        dialogFor = id;
+        if (r == null) return;
+        final boolean onlyControl = id.startsWith("control:");
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setCancelable(false);
+        final CheckBox always = new CheckBox(this);
+        always.setText("Always allow this device while I am sharing");
+        if (onlyControl) {
+            b.setTitle(r.name + " wants to control this phone");
+            b.setPositiveButton("Allow", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answerControl(r.id, true); } });
+            b.setNegativeButton("Deny", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answerControl(r.id, false); } });
+        } else {
+            b.setTitle(r.name + " wants to connect");
+            b.setMessage("Check that the other device shows " + r.code + ".");
+            b.setView(always);
+            b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, true, always.isChecked()); } });
+            b.setNeutralButton("View only", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, false, always.isChecked()); } });
+            b.setNegativeButton("Deny", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, false, false, false); } });
+        }
+        dialog = b.show();
+    }
+
+    private Bitmap picture(String text) {
+        try {
+            Map<EncodeHintType, Object> hints = new HashMap<>();
+            hints.put(EncodeHintType.MARGIN, 2);
+            int n = 600;
+            BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, n, n, hints);
+            int[] px = new int[n * n];
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) px[y * n + x] = m.get(x, y) ? Color.BLACK : Color.WHITE;
+            return Bitmap.createBitmap(px, n, n, Bitmap.Config.RGB_565);
+        } catch (Exception e) { return null; }
+    }
+
+    /* ---- small layout helpers ---- */
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams spaced() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(12);
+        return p;
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout l = column();
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARD);
+        g.setCornerRadius(dp(16));
+        l.setBackground(g);
+        l.setPadding(dp(16), dp(14), dp(16), dp(14));
+        parent.addView(l, spaced());
+        return l;
+    }
+
+    private TextView label(String s, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return t;
+    }
+
+    private void tint(Button b, int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(12));
+        b.setBackground(g);
+    }
+
+    private Button button(String s, int color) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(16);
+        b.setMinHeight(dp(52));
+        tint(b, color);
+        return b;
+    }
+
+    private View row(String name, String detail, String action, View.OnClickListener click) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(6), 0, dp(6));
+        TextView t = label(name + "\n" + detail, 15, TEXT, false);
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        Button b = button(action, 0xff2b3444);
+        b.setTextSize(14);
+        r.addView(b, new LinearLayout.LayoutParams(-2, -2));
+        b.setOnClickListener(click);
+        return r;
+    }
+}

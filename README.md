@@ -19,6 +19,10 @@ laptop appears on the other device's home page. Keep the laptop's MirrorLink tab
 or restarting, someone has to click **Start sharing for saved devices** once. Use **Remove** to take access away.
 This cannot wake a powered-off or sleeping laptop, or see or unlock the Windows lock screen.
 
+## When the laptop locks
+Windows stops screen capture when it locks, and no website can unlock it. Connected devices stay connected and show
+**Screen is paused**. Unlock at the laptop and click **Resume sharing**; the picture returns without reconnecting.
+
 ## Watching from another laptop
 Open the site, type the code and click **Connect**. Once control is allowed, your mouse, wheel and keyboard work on the
 shared laptop. Use full screen in Chrome or Edge to pass on Esc, Alt+Tab and the Windows key.
@@ -49,3 +53,18 @@ The site hands short-lived relay credentials to its visitors, so watch your usag
 - Sound sharing works best in Chrome/Edge on Windows.
 - 6 viewers per laptop by default (`MAX_VIEWERS`). Run one server instance.
 - Control covers the main monitor, not Windows admin prompts or the lock screen.
+
+## Sharing an Android phone (the MirrorLink app)
+
+A phone's browser cannot capture or control the phone, so on Android **Show my QR** opens `/phone`, which offers
+`public/MirrorLink.apk`. The app shows its own QR code and typed code; any browser that scans or types it can watch,
+and control after the phone owner allows it. The same relay and encryption are used, so nothing is stored.
+
+- Android 7 or newer. Screen and control only, no phone sound.
+- Install: allow the browser to install apps, then in the app tap **Share my screen** and choose the entire screen.
+- Control: turn on **MirrorLink control** under Accessibility. Android 13+ may first need "Allow restricted settings"
+  on the app's info page. Keyboard input goes into the focused text box.
+- While watching a phone, the viewer shows Back, Home, Recent apps and Notifications buttons (when control is allowed).
+- iPhone and iPad cannot be shared this way.
+
+Rebuilding the app: see `android/build.sh`. Sign updates with the same keystore, or phones must uninstall the old app first.

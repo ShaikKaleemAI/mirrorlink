@@ -43,6 +43,10 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #dockR #pad{padding:6px}#dockTools{display:flex;gap:6px;margin:0 6px 6px}#dockTools button{flex:1;padding:3px;font-size:12px}
 .win.docked{display:none!important}
 #tools button{flex:1}
+#nav{position:relative;z-index:5;display:flex;gap:6px;padding:5px 6px;background:var(--bg);flex:none;touch-action:manipulation}
+#nav button{flex:1;min-width:0;padding:7px 2px;font-size:17px;line-height:1.1}#nav span{display:block;font-size:10px;color:var(--mute)}
+.full #nav{padding-bottom:max(5px,env(safe-area-inset-bottom))}
+@media (orientation:landscape) and (max-height:500px){#nav{padding:2px 6px}#nav button{padding:3px 2px;font-size:14px}#nav span{display:inline;margin-left:5px}}
 .desktop #cursor{display:none}
 #cursor{position:absolute;left:0;top:0;width:14px;height:20px;pointer-events:none;will-change:transform;transform-origin:0 0;z-index:1}
 #mouseSet{position:fixed;inset:0;background:#0007;display:grid;align-items:end;justify-items:center;z-index:7}
@@ -53,6 +57,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #mouseSet input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--acc)}
 #mouseSet .actions{display:flex;gap:8px}#mouseSet .actions button{flex:1}
 #buttons.swap{flex-direction:row-reverse}#dockL #buttons.swap{flex-direction:column-reverse}
+#paused{position:absolute;inset:0;background:#000;display:grid;place-content:start center;gap:8px;text-align:center;padding:72px 24px;pointer-events:none;z-index:2}#paused span{color:var(--mute);font-size:14px}
 #sheet{position:fixed;inset:0;background:#000a;display:grid;align-items:end;justify-items:center;z-index:6}
 #sheet .card{width:min(440px,100%);max-height:100%;overflow:auto;display:grid;gap:8px;border-radius:20px 20px 0 0}
 #sheet button{text-align:left;padding:10px 14px}#sheet span{display:block;font-size:12px;opacity:.7}
@@ -62,8 +67,11 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 <div id="app" class="hidden">
   <div id="main">
   <div id="dockL" class="hidden"></div>
-  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
+  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
   <div id="dockR" class="hidden"><div id="dockTools"><button id="dockSet">⚙ Settings</button><button id="float">⧉ Float</button></div></div>
+  </div>
+  <div id="nav" class="hidden" aria-label="Phone buttons">
+    <button data-nav="back">◀<span>Back</span></button><button data-nav="home">●<span>Home</span></button><button data-nav="recents">■<span>Recent apps</span></button><button data-nav="notifications">▼<span>Notifications</span></button>
   </div>
   <div class="win" id="padWin">
     <div class="head"><span>🖱 Mouse</span><button data-act="set" aria-label="Mouse settings">⚙</button><button data-act="see" aria-label="See through">◐</button><button data-act="fold" aria-label="Fold">—</button><button data-act="close" aria-label="Close">✕</button></div>
@@ -106,7 +114,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 <script src="/secure.js"></script>
 <script>
 const $ = id => document.getElementById(id), v = $('v'), stage = $('stage'), kb = $('kb');
-let pc, dc, control = false, trackpad = false, dead = false, cur = { x: .5, y: .5 };
+let held = false, pc, dc, control = false, trackpad = false, dead = false, cur = { x: .5, y: .5 };
 const [room, qrKid, qrRaw] = location.hash.slice(1).split('.');
 const ua = navigator.userAgent;
 const name = (/iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : 'Device') + ' · ' + (/Edg/.test(ua) ? 'Edge' : /Firefox/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari');
@@ -130,7 +138,7 @@ function end(msg) {
 }
 function remember(r) { resume = { room, kid: r.kid, raw: r.raw }; sessionStorage.setItem('resume', JSON.stringify(resume)); history.replaceState(null, '', `#${room}`); }
 function showApp() {
-  if (pc?.connectionState !== 'connected' || v.videoWidth < 16 || $('gate').classList.contains('hidden')) return;
+  if (pc?.connectionState !== 'connected' || (v.videoWidth < 16 && !held) || $('gate').classList.contains('hidden')) return;
   $('gate').classList.add('hidden'); $('app').classList.remove('hidden'); layout(); sync(); drawCursor();
 }
 v.addEventListener('resize', showApp); v.addEventListener('loadeddata', showApp);
@@ -166,7 +174,7 @@ async function connect() {
   const say = async obj => { const box = await seal(key, kid, 'v', { ...obj, sid }); if (sock.readyState === 1) sock.send(JSON.stringify({ type: 'signal', box })); };
   sock.onopen = async () => sock.send(JSON.stringify({ type: 'join', room, box: await seal(key, kid, 'v', { sid, name, code }) }));
   sock.onclose = () => { if (sock === ws && !alive()) lost(); };
-  if (!resume) show('Allow on your laptop', 'Check that the laptop shows this same number.', code);
+  if (!resume) show('Allow on the sharing device', 'Check that it shows this same number.', code);
   dropT = setTimeout(() => { if (resume) lost(); }, 40000); // a sleeping free server takes a while to wake
   let chain = Promise.resolve();
   sock.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
@@ -219,14 +227,15 @@ async function connect() {
         };
         return;
       }
-      dc = e.channel; mx = my = seq = 0;
+      dc = e.channel; mx = my = seq = 0; held = false; $('paused').classList.add('hidden');
       dc.onclose = () => { if (pc === peer) lost(); };
       dc.onopen = () => send({ t: 'quality', v: quality });
       dc.onmessage = ev => {
         const d = JSON.parse(ev.data);
         if (d.t === 'bye') { if (d.forget) forgetLaptop(); return end(d.reason); }
+        if (d.t === 'paused') { held = d.on; $('paused').classList.toggle('hidden', !held); return showApp(); }
         if (d.t === 'trust' && resume) return keepLaptops([...laptops().filter(l => l.room !== room), { room, kid: resume.kid, raw: resume.raw, name: String(d.name).slice(0, 30) }]);
-        if (d.t === 'perm') { setControl(d.control); explain(d); }
+        if (d.t === 'perm') { setControl(d.control); explain(d); phoneButtons(d); }
               };
     };
     await peer.setRemoteDescription(d.sdp);
@@ -271,9 +280,10 @@ function drawCursor() {
 }
 let locked = false;
 function explain(d) {
-  $('why').textContent = !d.helper ? 'Control is off. On the laptop, double-click Start-Control and connect the helper.'
-    : !d.screen ? 'Control needs "Entire screen". Share again on the laptop.' : 'Control is off. Ask, then click Allow on the laptop.';
-  $('ask').classList.toggle('hidden', !d.helper || !d.screen);
+  const device = d.phone ? 'phone' : 'laptop';
+  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? 'Control is off. In the MirrorLink app on the phone, turn on MirrorLink control.' : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
+    : !d.screen ? 'Control needs "Entire screen". Share again on the laptop.' : `Control is off. Ask, then click Allow on the ${device}.`;
+  $('ask').classList.toggle('hidden', held || !d.helper || !d.screen);
   $('ask').textContent = 'Ask for control';
 }
 function setControl(on) {
@@ -281,9 +291,28 @@ function setControl(on) {
   document.querySelectorAll('.ctl').forEach(b => (b.disabled = !on));
   $('pad').classList.toggle('unlocked', on);
   $('cursor').classList.toggle('hidden', !on);
-  if (!on) { $('kbWin').classList.add('hidden'); kb.blur(); locked = false; $('hold').classList.remove('on'); }
+  if (!on) { $('kbWin').classList.add('hidden'); $('nav').classList.add('hidden'); kb.blur(); locked = false; $('hold').classList.remove('on'); }
 }
 setControl(false);
+
+/* ---- a shared phone: its Back, Home and Recent apps buttons, which work with swipe navigation too ---- */
+let phoneSeen = false;
+function phoneButtons(d) {
+  if (d.phone) $('sound').classList.add('hidden'); // a phone sends no sound
+  $('nav').classList.toggle('hidden', !(d.phone && d.control));
+  // a phone is touched directly, so the mouse pad starts closed and does not cover the picture
+  if (d.phone && d.control && !phoneSeen) { phoneSeen = true; showWin('padWin', false); }
+  drawCursor();
+}
+// these keys are what the app already treats as Back, Home and Recent apps
+const NAV = { back: ['esc'], home: ['cmd'], recents: ['alt', 'tab'] };
+document.querySelectorAll('#nav button').forEach(b => (b.onclick = () => {
+  buzz(10);
+  const keys = NAV[b.dataset.nav];
+  if (!keys) return send({ t: 'nav', a: b.dataset.nav });
+  keys.forEach(k => send({ t: 'keydown', k }));
+  [...keys].reverse().forEach(k => send({ t: 'keyup', k }));
+}));
 
 /* ---- zoom + coordinates ---- */
 let z = 1, tx = 0, ty = 0;
@@ -445,7 +474,7 @@ document.querySelectorAll('#buttons [data-b]').forEach(el => {
 });
 $('hold').onclick = () => { locked = !locked; $('hold').classList.toggle('on', locked); send({ t: locked ? 'down' : 'up', b: 'left' }); };
 $('pad').addEventListener('contextmenu', e => e.preventDefault());
-$('ask').onclick = () => { send({ t: 'ask' }); $('ask').textContent = 'Waiting for the laptop…'; };
+$('ask').onclick = () => { send({ t: 'ask' }); $('ask').textContent = 'Waiting for approval…'; };
 
 /* ---- mouse settings, remembered on this phone ---- */
 const DEFAULTS = { speed: 1, scroll: 1, size: 1, accel: true, tapClick: true, reverse: false, swap: false, wheel: true, buzz: true };
@@ -476,7 +505,7 @@ $('mouseSet').onclick = e => { if (e.target === $('mouseSet')) $('optDone').clic
 const orient = () => (innerWidth > innerHeight ? 'land' : 'port');
 const store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 function defaults(id) {
-  const W = innerWidth, H = innerHeight, land = W > H;
+  const W = innerWidth, H = innerHeight - $('nav').offsetHeight, land = W > H; // leave the phone buttons uncovered
   if (id === 'padWin') return land ? { x: W - 250, y: 8, w: 242, h: H - 66 } : { x: 4, y: H - 555, w: W - 8, h: 230 };
   return land ? { x: 8, y: H - 248, w: Math.min(W - 16, 620), h: 195 } : { x: 4, y: H - 320, w: W - 8, h: 255 };
 }

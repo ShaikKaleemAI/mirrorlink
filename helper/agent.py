@@ -39,9 +39,12 @@ async def report(ws):
     """Tell the website where the pointer really is, including moves made with the laptop's own mouse."""
     last = None
     while True:
-        s = screen()
-        x, y = mouse.position
-        now = (round((x - s.x) / max(1, s.width - 1), 4), round((y - s.y) / max(1, s.height - 1), 4))
+        try:
+            s = screen()
+            x, y = mouse.position
+            now = (round((x - s.x) / max(1, s.width - 1), 4), round((y - s.y) / max(1, s.height - 1), 4))
+        except Exception:  # Windows hides the pointer while the screen is locked
+            now = last
         if now != last:
             await ws.send(json.dumps({"t": "pos", "x": now[0], "y": now[1]}))
             last = now

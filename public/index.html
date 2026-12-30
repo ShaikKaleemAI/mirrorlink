@@ -38,6 +38,7 @@ ol li.done{color:var(--fg)}ol li.done::before{content:"✓";color:var(--ok)}
 <section class="card hidden" id="live">
   <video id="preview" autoplay muted playsinline></video>
   <p id="shareNote" class="mute"></p>
+  <button id="resume" class="primary hidden">Resume sharing</button>
   <div id="devices"></div>
   <p class="mute" style="margin:10px 0"><span id="n">0</span> watching</p>
   <button id="stop" class="danger">Stop sharing</button>
@@ -73,11 +74,12 @@ ol li.done{color:var(--fg)}ol li.done::before{content:"✓";color:var(--ok)}
 <button id="download" class="primary">Download</button>
 <button id="later">Not now</button></dialog>
 
+<script>if (/Android/i.test(navigator.userAgent) && !navigator.mediaDevices?.getDisplayMedia) location.replace('/phone');</script>
 <script src="/qr.js"></script>
 <script src="/secure.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let cfg = { ice: [], max: 6 }, ws, stream, agent, agentOK = false, qrKeys = [], lock;
+let cfg = { ice: [], max: 6 }, ws, stream, paused = false, agent, agentOK = false, qrKeys = [], lock;
 const peers = new Map();   // connection id -> live peer
 const devices = new Map(); // key id -> approved (or QR) device, memory only
 const seen = new Set();    // hello nonces, blocks replays
@@ -115,7 +117,7 @@ function untrust(kid) {
 function renderSaved() {
   const list = trusted();
   $('saved').classList.toggle('hidden', !list.length);
-  $('standby').classList.toggle('hidden', !!stream);
+  $('standby').classList.toggle('hidden', !!stream || paused);
   if (stream) { $('waiting').textContent = ''; document.title = 'MirrorLink'; }
   const box = $('savedList'); box.textContent = '';
   list.forEach(t => {
@@ -162,7 +164,7 @@ async function join({ id, box }) {
   seen.add(h.sid);
   const c = { id, kid: box.kid, key: known.key, sid: h.sid, name: String(h.name).slice(0, 40), code: String(h.code).slice(0, 4) };
   if (dev && !qr) { // an approved phone coming back
-    if (!stream) {
+    if (!stream && !paused) {
       if (!dev.trusted) return refuse(c, 'Screen sharing has stopped on the laptop.');
       $('waiting').textContent = `${dev.name} is waiting. Click Start sharing.`; document.title = '● A device is waiting';
       notify(`${dev.name} is waiting`, 'Click Start sharing on MirrorLink.');
@@ -283,19 +285,47 @@ async function share() {
     });
   } catch { $('shareNote').textContent = 'Sharing was cancelled or this browser cannot share. Use Chrome or Edge.'; $('live').classList.remove('hidden'); return false; }
   const v = stream.getVideoTracks()[0];
-  v.onended = stopAll;
+  // the capture also ends when Windows locks, so keep everyone connected and wait
+  v.onended = pause;
   $('preview').srcObject = stream;
   $('live').classList.remove('hidden');
   const notes = [];
   if (!stream.getAudioTracks().length) notes.push('No sound is being shared. Stop and tick "Also share system audio".');
   if (!wholeScreen()) notes.push('Control is off: it needs "Entire screen" (main monitor).');
   $('shareNote').textContent = notes.join(' ');
+  if (paused) {
+    paused = false; $('resume').classList.add('hidden'); document.title = 'MirrorLink';
+    peers.forEach(attach); peers.forEach(tell);
+  }
   keepAwake(); render(); renderSaved();
   return true;
 }
+function pause() {
+  if (!stream) return;
+  stream.getTracks().forEach(t => t.stop()); stream = null; paused = true; lock?.release(); release();
+  peers.forEach(p => {
+    p.video?.replaceTrack(null); p.audio?.replaceTrack(null); p.track?.stop(); p.track = null;
+    if (p.dc?.readyState === 'open') p.dc.send('{"t":"paused","on":true}');
+    tell(p);
+  });
+  $('preview').srcObject = null; $('resume').classList.remove('hidden'); document.title = '● Sharing paused';
+  $('shareNote').textContent = 'Sharing is paused: the screen was locked, or sharing was stopped in the browser. Your devices stay connected.';
+  notify('Sharing is paused', 'Click Resume sharing on MirrorLink.');
+  renderSaved();
+}
+// puts the new capture into connections that are already open, so nothing reconnects
+function attach(p) {
+  const [v] = stream.getVideoTracks(), [a] = stream.getAudioTracks();
+  if (a && !p.audio) return drop(p.id); // had no sound channel: the device reconnects by itself and gets one
+  p.track = v.clone(); p.track.contentHint = 'detail';
+  p.video.replaceTrack(p.track).then(() => tune(p));
+  p.audio?.replaceTrack(a || null);
+  if (p.dc?.readyState === 'open') p.dc.send('{"t":"paused","on":false}');
+}
+$('resume').onclick = () => share();
 const wholeScreen = () => { const s = stream?.getVideoTracks()[0].getSettings().displaySurface; return !s || s === 'monitor'; };
 async function stopAll() {
-  stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release(); release();
+  stream?.getTracks().forEach(t => t.stop()); stream = null; paused = false; $('resume').classList.add('hidden'); document.title = 'MirrorLink'; lock?.release(); release();
   await Promise.all([...peers.keys()].map(id => kick(id, 'Screen sharing was stopped.')));
   devices.forEach((d, kid) => d.trusted || devices.delete(kid));
   renderSaved();
@@ -304,7 +334,7 @@ async function stopAll() {
 $('stop').onclick = stopAll;
 
 async function addPeer(c, control, want) {
-  if (!stream) return;
+  if (!stream && !paused) return;
   // long-lived key for this phone only. It goes with the offer, so a phone whose first try fails can retry without a new scan
   let back, devKid = devices.has(c.kid) ? c.kid : null;
   if (!devKid) {
@@ -325,23 +355,26 @@ async function addPeer(c, control, want) {
     if (state === 'disconnected') p.goneT = setTimeout(() => drop(c.id), 20000);
     render();
   };
-  // each phone gets its own copy of the video so its quality setting is independent
-  stream.getTracks().forEach(t => {
-    if (t.kind !== 'video') return pc.addTrack(t, new MediaStream());
-    p.track = t.clone(); p.track.contentHint = 'detail'; p.video = pc.addTrack(p.track, new MediaStream());
-    // H.264 is encoded and decoded by hardware on most laptops and phones
-    const codecs = RTCRtpSender.getCapabilities?.('video')?.codecs || [];
-    const first = codecs.filter(c => c.mimeType === 'video/H264' && /packetization-mode=1/.test(c.sdpFmtpLine));
-    const tr = pc.getTransceivers().find(x => x.sender === p.video);
-    if (first.length) try { tr.setCodecPreferences([...first, ...codecs.filter(c => !first.includes(c))]); } catch {}
-  });
+  // each phone gets its own copy of the video so its quality setting is independent. Tracks can be swapped later.
+  const tr = pc.addTransceiver('video', { direction: 'sendonly', streams: [new MediaStream()] });
+  p.video = tr.sender;
+  if (stream) { p.track = stream.getVideoTracks()[0].clone(); p.track.contentHint = 'detail'; await p.video.replaceTrack(p.track); }
+  // H.264 is encoded and decoded by hardware on most laptops and phones
+  const codecs = RTCRtpSender.getCapabilities?.('video')?.codecs || [];
+  const first = codecs.filter(c => c.mimeType === 'video/H264' && /packetization-mode=1/.test(c.sdpFmtpLine));
+  if (first.length) try { tr.setCodecPreferences([...first, ...codecs.filter(c => !first.includes(c))]); } catch {}
+  const sound = stream?.getAudioTracks()[0];
+  if (sound || paused) {
+    p.audio = pc.addTransceiver('audio', { direction: 'sendonly', streams: [new MediaStream()] }).sender;
+    if (sound) await p.audio.replaceTrack(sound);
+  }
   const dc = p.dc = pc.createDataChannel('ctl', { ordered: true });
   // pointer movement must never queue behind a lost packet, so it has its own channel without resends
   const fast = p.fast = pc.createDataChannel('mv', { ordered: false, maxRetransmits: 0 });
   p.at = { n: 0, x: 0, y: 0, an: 0 };
   fast.onmessage = e => { try { point(p, JSON.parse(e.data)); } catch {} };
   dc.onopen = () => {
-    hello(p);
+    hello(p); if (paused) dc.send('{"t":"paused","on":true}');
     tune(p); tell(p); remember(); grant();
   };
   dc.onclose = () => { if (peers.get(c.id) === p) drop(c.id); }; // the phone closed the page
@@ -369,7 +402,7 @@ async function addPeer(c, control, want) {
   await say(p, { sdp: pc.localDescription, resume: back });
   render();
 }
-const toHelper = (p, m) => p.control && agentOK && wholeScreen() && agent.send(JSON.stringify(m));
+const toHelper = (p, m) => p.control && agentOK && stream && wholeScreen() && agent.send(JSON.stringify(m));
 // phones send running totals, so a lost packet is made up by the next one and late ones are ignored
 function point(p, m) {
   const at = p.at;
@@ -380,7 +413,7 @@ function point(p, m) {
 // Auto quality: choose the size from what the network can carry, and keep motion fluid
 const LADDER = [[0, 360, 30, 0.8e6], [1.1e6, 540, 30, 1.6e6], [2.2e6, 720, 30, 3.5e6], [4e6, 1080, 30, 8e6], [9e6, 1080, 60, 14e6]];
 setInterval(() => peers.forEach(async p => {
-  if (p.quality !== 'auto' || !p.video) return;
+  if (!p.track) return;
   if ((p.age = (p.age || 0) + 1) < 5) return;
   let free; (await p.pc.getStats()).forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.availableOutgoingBitrate) free = r.availableOutgoingBitrate; });
   if (!free) return;
@@ -391,13 +424,15 @@ setInterval(() => peers.forEach(async p => {
   p.level = fit > p.level ? p.level + 1 : fit; p.better = 0; tune(p);
 }), 2000);
 async function tune(p) {
-  if (!p.video) return;
+  if (!p.track) return;
   // [bitrate, fps, height, what to protect on a weak network, content type]
   const step = LADDER[p.level];
-  const [bitrate, fps, height, keep, hint] = {
-    ultra: [30e6, 60, 1440, 'maintain-resolution', 'detail'], hd: [10e6, 60, 1080, 'balanced', 'detail'],
+  let [bitrate, fps, height, keep, hint] = {
+    ultra: [30e6, 60, 1440, 'balanced', 'detail'], hd: [10e6, 60, 1080, 'balanced', 'detail'],
     smooth: [5e6, 60, 720, 'maintain-framerate', 'motion'], saver: [1.2e6, 30, 480, 'balanced', 'detail'],
   }[p.quality] || [step[3], step[2], step[1], 'maintain-framerate', 'motion'];
+  // below the top step the network cannot carry everything, so the choice is held to what it can
+  if (p.level < LADDER.length - 1) { bitrate = Math.min(bitrate, step[3]); height = Math.min(height, step[1]); }
   p.track.contentHint = hint;
   const q = p.video.getParameters(); if (!q.encodings?.length) return;
   const source = stream?.getVideoTracks()[0].getSettings().height || height;
@@ -405,7 +440,7 @@ async function tune(p) {
   q.degradationPreference = keep;
   await p.video.setParameters(q).catch(() => {});
 }
-const tell = p => p.dc?.readyState === 'open' && p.dc.send(JSON.stringify({ t: 'perm', control: p.control && agentOK && wholeScreen(), helper: agentOK, screen: wholeScreen() }));
+const tell = p => p.dc?.readyState === 'open' && p.dc.send(JSON.stringify({ t: 'perm', control: p.control && agentOK && !!stream && wholeScreen(), helper: agentOK, screen: wholeScreen() }));
 function release() { agentOK && agent.send('{"t":"release"}'); }
 function remember() { peers.forEach(p => { const d = devices.get(p.devKid); if (d) { d.control = p.control; d.seen = Date.now(); } }); }
 setInterval(remember, 10000);
@@ -428,7 +463,7 @@ async function kick(id, reason, forget) {
 // gives control to a phone that was allowed with control, as soon as the helper is ready
 function grant() {
   const p = [...peers.values()].find(o => o.want);
-  if (p && agentOK && wholeScreen()) { p.want = false; setOwner(p); }
+  if (p && agentOK && stream && wholeScreen()) { p.want = false; setOwner(p); }
 }
 function setOwner(p) {
   release(); peers.forEach(o => { o.control = false; }); devices.forEach(d => { d.control = false; });

@@ -1,0 +1,270 @@
+package app.mirrorlink;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.SurfaceTexture;
+import android.hardware.display.VirtualDisplay;
+import android.media.projection.MediaProjection;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.Surface;
+import android.view.WindowManager;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.webrtc.*;
+
+/** WebRTC: one shared screen capture, one connection per viewer. */
+final class RtcPeer implements Host.Peer {
+
+    /** The screen capture, shared by every connection. */
+    static final class Screen {
+        private final Context context;
+        final PeerConnectionFactory factory;
+        private final EglBase egl;
+        private final ScreenCapturerAndroid capturer;
+        private final SurfaceTextureHelper helper;
+        private final VideoSource source;
+        final VideoTrack track;
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private Surface surface;
+        private int width, height;
+        volatile List<PeerConnection.IceServer> ice = new ArrayList<>();
+        private boolean closed;
+
+        Screen(Context c, Intent permission, final Runnable ended) {
+            context = c.getApplicationContext();
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions());
+            egl = EglBase.create();
+            factory = PeerConnectionFactory.builder()
+                    .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
+                    .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
+                    .createPeerConnectionFactory();
+            capturer = new ScreenCapturerAndroid(permission, new MediaProjection.Callback() {
+                @Override public void onStop() { main.post(ended); }
+            });
+            helper = SurfaceTextureHelper.create("capture", egl.getEglBaseContext());
+            source = factory.createVideoSource(true);
+            capturer.initialize(helper, context, source.getCapturerObserver());
+            int[] size = size();
+            width = size[0]; height = size[1];
+            capturer.startCapture(width, height, 30);
+            track = factory.createVideoTrack("screen", source);
+        }
+
+        /** the real screen, scaled so its long side is at most 1600, in steps of 16 for the video encoder */
+        private int[] size() {
+            DisplayMetrics m = new DisplayMetrics();
+            ((WindowManager) context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
+            float k = Math.min(1f, 1600f / Math.max(m.widthPixels, m.heightPixels));
+            return new int[] { Math.max(16, Math.round(m.widthPixels * k / 16) * 16), Math.max(16, Math.round(m.heightPixels * k / 16) * 16) };
+        }
+
+        private VirtualDisplay display() throws Exception {
+            Field f = ScreenCapturerAndroid.class.getDeclaredField("virtualDisplay");
+            f.setAccessible(true);
+            return (VirtualDisplay) f.get(capturer);
+        }
+
+        /** Android 14 allows one screen capture per permission, so on rotation the same one is resized. */
+        void rotated() {
+            helper.getHandler().post(new Runnable() { public void run() {
+                if (closed) return;
+                try {
+                    int[] size = size();
+                    if (size[0] == width && size[1] == height) return;
+                    width = size[0]; height = size[1];
+                    VirtualDisplay d = display();
+                    helper.setTextureSize(width, height);
+                    SurfaceTexture t = helper.getSurfaceTexture();
+                    t.setDefaultBufferSize(width, height);
+                    Surface next = new Surface(t);
+                    d.resize(width, height, 400);
+                    d.setSurface(next);
+                    if (surface != null) surface.release();
+                    surface = next;
+                } catch (Exception e) { android.util.Log.e("MirrorLink", "resize", e); }
+            } });
+        }
+
+        /** a still screen produces no pictures, so ask for one when a new viewer joins */
+        void refresh() {
+            helper.getHandler().postDelayed(new Runnable() { public void run() {
+                if (closed) return;
+                try {
+                    VirtualDisplay d = display();
+                    Surface current = d.getSurface();
+                    d.setSurface(null);
+                    d.setSurface(current);
+                } catch (Exception e) { android.util.Log.e("MirrorLink", "refresh", e); }
+            } }, 200);
+        }
+
+        void close() {
+            if (closed) return;
+            closed = true;
+            try { capturer.stopCapture(); } catch (Exception ignored) { }
+            capturer.dispose();
+            track.dispose();
+            source.dispose();
+            helper.dispose();
+            factory.dispose();
+            egl.release();
+        }
+
+        void setIce(JSONArray list) throws JSONException {
+            List<PeerConnection.IceServer> out = new ArrayList<>();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject s = list.getJSONObject(i);
+                JSONArray urls = s.optJSONArray("urls");
+                List<String> u = new ArrayList<>();
+                if (urls == null) u.add(s.getString("urls"));
+                else for (int j = 0; j < urls.length(); j++) u.add(urls.getString(j));
+                if (u.isEmpty()) continue;
+                out.add(PeerConnection.IceServer.builder(u).setUsername(s.optString("username", ""))
+                        .setPassword(s.optString("credential", "")).createIceServer());
+            }
+            ice = out;
+        }
+    }
+
+    // WebRTC calls back on its own thread, which must never wait for our lock (close() waits for that thread)
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable retune = new Runnable() { public void run() { tune(); } };
+    private final Screen screen;
+    private final Host.PeerEvents events;
+    private PeerConnection pc;
+    private RtpSender sender;
+    private DataChannel channel;
+    private final List<IceCandidate> early = new ArrayList<>();
+    private boolean answered, closed;
+    private String quality = "auto";
+
+    RtcPeer(Screen s, Host.PeerEvents e) {
+        screen = s;
+        events = e;
+    }
+
+    private static class Sdp implements SdpObserver {
+        public void onCreateSuccess(SessionDescription d) { }
+        public void onSetSuccess() { }
+        public void onCreateFailure(String s) { android.util.Log.e("MirrorLink", "offer " + s); }
+        public void onSetFailure(String s) { android.util.Log.e("MirrorLink", "sdp " + s); }
+    }
+
+    public synchronized void offer() {
+        PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(screen.ice);
+        config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+        pc = screen.factory.createPeerConnection(config, new PeerConnection.Observer() {
+            public void onSignalingChange(PeerConnection.SignalingState s) { }
+            public void onIceConnectionChange(PeerConnection.IceConnectionState s) { }
+            public void onIceConnectionReceivingChange(boolean b) { }
+            public void onIceGatheringChange(PeerConnection.IceGatheringState s) { }
+            public void onIceCandidatesRemoved(IceCandidate[] c) { }
+            public void onAddStream(MediaStream s) { }
+            public void onRemoveStream(MediaStream s) { }
+            public void onDataChannel(DataChannel d) { }
+            public void onRenegotiationNeeded() { }
+            public void onAddTrack(RtpReceiver r, MediaStream[] s) { }
+            public void onIceCandidate(IceCandidate c) {
+                try {
+                    events.ice(new JSONObject().put("candidate", c.sdp).put("sdpMid", c.sdpMid).put("sdpMLineIndex", c.sdpMLineIndex));
+                } catch (JSONException ignored) { }
+            }
+            @Override public void onConnectionChange(PeerConnection.PeerConnectionState s) {
+                events.state(s.name().toLowerCase(java.util.Locale.ROOT));
+                if (s == PeerConnection.PeerConnectionState.CONNECTED) { main.post(retune); screen.refresh(); }
+            }
+        });
+        sender = pc.addTransceiver(screen.track, new RtpTransceiver.RtpTransceiverInit(
+                RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, Collections.singletonList("ml"))).getSender();
+        channel = pc.createDataChannel("ctl", new DataChannel.Init());
+        channel.registerObserver(new DataChannel.Observer() {
+            public void onBufferedAmountChange(long n) { }
+            public void onStateChange() { if (channel != null && channel.state() == DataChannel.State.OPEN) events.open(); }
+            public void onMessage(DataChannel.Buffer b) {
+                byte[] data = new byte[b.data.remaining()];
+                b.data.get(data);
+                events.message(new String(data, Charset.forName("UTF-8")));
+            }
+        });
+        final PeerConnection current = pc;
+        pc.createOffer(new Sdp() {
+            @Override public void onCreateSuccess(SessionDescription d) {
+                current.setLocalDescription(new Sdp(), d);
+                events.sdp(d.description);
+            }
+        }, new MediaConstraints());
+    }
+
+    public synchronized void answer(String sdp) {
+        if (closed) return;
+        pc.setRemoteDescription(new Sdp() {
+            @Override public void onSetSuccess() {
+                main.post(new Runnable() { public void run() { ready(); } });
+            }
+        }, new SessionDescription(SessionDescription.Type.ANSWER, sdp));
+    }
+
+    private synchronized void ready() {
+        if (closed) return;
+        answered = true;
+        for (IceCandidate c : early) pc.addIceCandidate(c);
+        early.clear();
+        tune();
+    }
+
+    public synchronized void ice(JSONObject c) {
+        if (closed) return;
+        IceCandidate i = new IceCandidate(c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate"));
+        if (answered) pc.addIceCandidate(i); else early.add(i);
+    }
+
+    public synchronized void send(String s) {
+        if (!closed && channel.state() == DataChannel.State.OPEN)
+            channel.send(new DataChannel.Buffer(ByteBuffer.wrap(s.getBytes(Charset.forName("UTF-8"))), false));
+    }
+
+    public synchronized void quality(String q) {
+        quality = q;
+        tune();
+    }
+
+    private synchronized void tune() {
+        if (closed || sender == null) return;
+        RtpParameters p = sender.getParameters();
+        if (p.encodings.isEmpty()) return;
+        RtpParameters.Encoding e = p.encodings.get(0);
+        int bitrate = 6000000, fps = 30;
+        double scale = 1;
+        if (quality.equals("ultra")) bitrate = 12000000;
+        else if (quality.equals("smooth")) { bitrate = 4000000; scale = 1.5; }
+        else if (quality.equals("saver")) { bitrate = 900000; scale = 2; fps = 20; }
+        e.maxBitrateBps = bitrate;
+        e.maxFramerate = fps;
+        e.scaleResolutionDownBy = scale;
+        sender.setParameters(p);
+    }
+
+    public void close() {
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+        }
+        // on the main thread and without the lock: closing waits for WebRTC's thread.
+        // The video track is shared by all connections, so it is not disposed here.
+        main.post(new Runnable() { public void run() {
+            channel.unregisterObserver();
+            channel.close();
+            channel.dispose();
+            pc.dispose();
+        } });
+    }
+}

@@ -6,6 +6,7 @@ const env = process.env;
 
 const files = {
   '/': ['public/home.html', 'text/html'], '/share': ['public/index.html', 'text/html'],
+  '/phone': ['public/phone.html', 'text/html'],
   '/jsqr.js': [require.resolve('jsqr'), 'text/javascript'], '/view': ['public/view.html', 'text/html'],
   '/style.css': ['public/style.css', 'text/css'], '/secure.js': ['public/secure.js', 'text/javascript'],
   '/agent.py': ['helper/agent.py', 'text/plain'], '/requirements.txt': ['helper/requirements.txt', 'text/plain'],
@@ -65,6 +66,14 @@ const server = http.createServer(async (req, res) => {
       'echo Step 3 of 3: starting. Keep this window open.',
       '%PY% agent.py --origin %SITE% --open %SITE%', 'pause', 'exit /b', ':fail', 'echo Setup failed. Check your internet connection and try again.', 'pause', '',
     ].join('\r\n'));
+  }
+  if (url === '/MirrorLink.apk') { // the Android app, for sharing a phone's screen
+    return fs.stat(path.resolve(__dirname, 'public/MirrorLink.apk'), (err, s) => {
+      if (err) { res.writeHead(404); return res.end('Not found'); }
+      res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': s.size,
+        'Content-Disposition': 'attachment; filename="MirrorLink.apk"', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+      fs.createReadStream(path.resolve(__dirname, 'public/MirrorLink.apk')).pipe(res);
+    });
   }
   const f = Object.hasOwn(files, url) && files[url];
   if (!f) { res.writeHead(404); return res.end('Not found'); }
