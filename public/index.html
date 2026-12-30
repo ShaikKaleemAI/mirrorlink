@@ -4,6 +4,9 @@
 main{max-width:460px;margin:auto;padding:20px 16px;display:grid;gap:14px;text-align:center}
 header{display:flex;justify-content:space-between;align-items:center}
 #qr{background:#fff;border-radius:16px;padding:10px;width:min(280px,100%);margin:14px auto}#qr svg{width:100%;height:auto;display:block}
+#rememberRow{display:block;text-align:left;margin:8px 0}#remember{width:18px;height:18px;vertical-align:middle}
+#laptopName{width:100%;margin-bottom:8px}
+#wizText{white-space:pre-line;text-align:left}
 #short{font:700 32px/1.4 ui-monospace,monospace;letter-spacing:4px;user-select:all}
 video{width:100%;border-radius:12px;background:#000;margin-bottom:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
@@ -40,6 +43,14 @@ ol li.done{color:var(--fg)}ol li.done::before{content:"✓";color:var(--ok)}
   <button id="stop" class="danger">Stop sharing</button>
 </section>
 
+<section class="card hidden" id="saved">
+  <h3>Saved devices</h3>
+  <p class="mute">These connect without asking. Keep this tab open and sharing.</p>
+  <p id="waiting"></p>
+  <div id="savedList"></div>
+  <button id="standby" class="primary">Start sharing for saved devices</button>
+</section>
+
 <div id="setup"><button id="openSetup">Turn on phone control</button></div>
 <p id="helper" class="mute"></p>
 <details class="mute"><summary>More</summary><p><a href="/" style="color:var(--acc)">Scan another screen</a></p><div class="row"><input id="pin" size="12" placeholder="Helper code" autocomplete="off"><button id="pair">Connect</button></div></details>
@@ -47,6 +58,9 @@ ol li.done{color:var(--fg)}ol li.done::before{content:"✓";color:var(--ok)}
 
 <dialog id="ask"><h3>Allow this phone?</h3><p id="who" class="mute"></p><div class="code" id="code"></div>
 <p class="mute">Check your phone shows the same number.</p>
+<label id="rememberRow"><input type="checkbox" id="remember"> <b>Always allow this device</b><br>
+<span class="mute">It can connect again without asking. Only for your own phone or computer.</span></label>
+<input id="laptopName" maxlength="30" placeholder="Name this laptop" class="hidden">
 <button id="allow" class="primary">Allow</button><button id="viewonly">View only</button><button id="deny" class="danger">Deny</button></dialog>
 
 <dialog id="ctlAsk"><h3>Give control?</h3><p><span id="ctlWho"></span> wants to use your mouse and keyboard.</p>
@@ -68,8 +82,49 @@ const peers = new Map();   // connection id -> live peer
 const devices = new Map(); // key id -> approved (or QR) device, memory only
 const seen = new Set();    // hello nonces, blocks replays
 let queue = [];
-const stored = (k, make) => { let v = sessionStorage.getItem(k); if (!v) sessionStorage.setItem(k, v = make()); return v; };
-const room = stored('room', () => randomHex(16)), owner = stored('owner', () => randomHex(16));
+// The first tab keeps one lasting address, so saved devices can find this laptop again. Extra tabs get their own.
+let room, owner, primary = false;
+async function identify() {
+  primary = navigator.locks
+    ? await new Promise(done => navigator.locks.request('mirrorlink-host', { ifAvailable: true }, l => { done(!!l); return l ? new Promise(() => {}) : null; }))
+    : false;
+  const store = primary ? localStorage : sessionStorage;
+  const stored = k => { let v = store.getItem(k); if (!v) store.setItem(k, v = randomHex(16)); return v; };
+  room = stored('room'); owner = stored('owner');
+  for (const t of trusted()) devices.set(t.kid, { key: await importKey(t.raw), raw: t.raw, name: t.name, allowControl: t.control, trusted: true, seen: 0 });
+}
+const trusted = () => { try { return (primary && JSON.parse(localStorage.getItem('trusted'))) || []; } catch { return []; } };
+const saveTrusted = list => localStorage.setItem('trusted', JSON.stringify(list));
+const laptopName = () => localStorage.getItem('laptopName') || 'My laptop';
+
+function trust(p, control) {
+  const d = devices.get(p.devKid); if (!d) return;
+  Object.assign(d, { trusted: true, allowControl: control, name: p.name });
+  saveTrusted([...trusted().filter(t => t.kid !== p.devKid), { kid: p.devKid, raw: d.raw, name: p.name, control }].slice(-10));
+  hello(p); // the channel may have opened before the choice was recorded
+  if (window.Notification?.permission === 'default') Notification.requestPermission();
+  renderSaved();
+}
+function hello(p) { if (p.dc?.readyState === 'open' && devices.get(p.devKid)?.trusted) p.dc.send(JSON.stringify({ t: 'trust', name: laptopName() })); }
+function untrust(kid) {
+  saveTrusted(trusted().filter(t => t.kid !== kid));
+  const live = [...peers].filter(([, p]) => p.devKid === kid);
+  if (live.length) live.forEach(([id]) => kick(id, 'This laptop removed your device.', true)); else devices.delete(kid);
+  renderSaved();
+}
+function renderSaved() {
+  const list = trusted();
+  $('saved').classList.toggle('hidden', !list.length);
+  $('standby').classList.toggle('hidden', !!stream);
+  if (stream) { $('waiting').textContent = ''; document.title = 'MirrorLink'; }
+  const box = $('savedList'); box.textContent = '';
+  list.forEach(t => {
+    const row = document.createElement('div'); row.className = 'dev';
+    const name = document.createElement('span'); name.textContent = `${t.name} · ${t.control ? 'view and control' : 'view only'}`;
+    const x = document.createElement('button'); x.textContent = 'Remove'; x.className = 'danger'; x.onclick = () => untrust(t.kid);
+    row.append(name, x); box.append(row);
+  });
+}
 const post = m => ws?.readyState === 1 && ws.send(JSON.stringify(m));
 // c.kid / c.key are the ones this connection was opened with; c.devKid is the phone's lasting identity
 const say = async (c, obj) => post({ type: 'signal', id: c.id, box: await seal(c.key, c.kid, 'h', { ...obj, sid: c.sid }) });
@@ -99,22 +154,32 @@ async function handle(m) {
 }
 async function join({ id, box }) {
   const dev = devices.get(box?.kid), qr = qrKeys.find(q => q.kid === box?.kid);
-  const known = qr || (dev && Date.now() - dev.seen < 30 * 60e3 ? dev : null);
+  if (dev?.trusted && !trusted().some(t => t.kid === box.kid)) devices.delete(box.kid); // removed meanwhile
+  const known = qr || (devices.has(box?.kid) && (dev.trusted || Date.now() - dev.seen < 30 * 60e3) ? dev : null);
   if (!known) return post({ type: 'unknown', id });
   let h; try { h = await unseal(known.key, 'v', box); } catch { return post({ type: 'unknown', id }); }
   if (seen.has(h.sid)) return post({ type: 'close', id });
   seen.add(h.sid);
   const c = { id, kid: box.kid, key: known.key, sid: h.sid, name: String(h.name).slice(0, 40), code: String(h.code).slice(0, 4) };
   if (dev && !qr) { // an approved phone coming back
-    if (!stream) return refuse(c, 'Screen sharing has stopped on the laptop.');
+    if (!stream) {
+      if (!dev.trusted) return refuse(c, 'Screen sharing has stopped on the laptop.');
+      $('waiting').textContent = `${dev.name} is waiting. Click Start sharing.`; document.title = '● A device is waiting';
+      notify(`${dev.name} is waiting`, 'Click Start sharing on MirrorLink.');
+      return refuse(c, 'The laptop is not sharing yet. Click Start sharing on it, then try again.');
+    }
     for (const [old, p] of peers) if (p.devKid === c.kid) { post({ type: 'close', id: old }); drop(old); }
     if (peers.size >= cfg.max) return post({ type: 'full', id });
     const restore = dev.control && Date.now() - dev.seen < 2 * 60e3 && ![...peers.values()].some(p => p.control);
-    return addPeer(c, restore, dev.want);
+    if (!dev.trusted) return addPeer(c, restore, dev.want);
+    const give = dev.allowControl && ![...peers.values()].some(p => p.control);
+    notify(`${dev.name} is viewing your screen`, 'Saved device. Remove it on the MirrorLink page if this was not you.');
+    return addPeer(c, give, give);
   }
   queue.push(c); nextRequest();
 }
-async function refuse(c, reason) { await say(c, { bye: reason }); post({ type: 'close', id: c.id }); }
+const notify = (title, body) => { if (window.Notification?.permission === 'granted') try { new Notification(title, { body }); } catch {} };
+async function refuse(c, reason, forget) { await say(c, { bye: reason, forget }); post({ type: 'close', id: c.id }); }
 
 async function newQR() {
   const q = { kid: randomHex(8), raw: randomHex(32), made: Date.now() };
@@ -138,7 +203,10 @@ function idle() { $('busy').close(); }
 $('busy').oncancel = e => e.preventDefault();
 
 /* ---- control set-up steps ---- */
+let slowT;
+const windows = /Win/i.test(navigator.userAgentData?.platform || navigator.platform);
 function wizard(title, text, spinning) {
+  clearTimeout(slowT);
   $('wizTitle').textContent = title; $('wizText').textContent = text; $('wizSpin').classList.toggle('hidden', !spinning);
 }
 function openWizard() {
@@ -147,6 +215,8 @@ function openWizard() {
   $('start').classList.toggle('hidden', !installed);
   $('download').textContent = installed ? 'Download again' : 'Download';
   $('download').classList.toggle('primary', !installed);
+  $('download').classList.toggle('hidden', !windows);
+  if (!windows) { wizard('Control needs Windows', 'Screen sharing works on this computer, but the control app runs only on Windows.'); $('start').classList.add('hidden'); }
   if (!$('wizard').open) $('wizard').showModal();
 }
 $('openSetup').onclick = openWizard;
@@ -154,10 +224,13 @@ $('later').onclick = () => $('wizard').close();
 $('download').onclick = () => {
   const a = document.createElement('a'); a.href = '/control.bat'; a.download = 'MirrorLink-Control.bat';
   document.body.append(a); a.click(); a.remove();
-  wizard('Extract the essential files and make ready to use', 'Press Ctrl+J and open MirrorLink-Control. If asked, keep and run it. This closes by itself.', true);
+  wizard('Now open the downloaded file', '1. Press Ctrl+J and open MirrorLink-Control.bat. Choose Keep if asked.\n2. If Windows shows a blue box, click More info, then Run anyway.\n3. Wait in the black window. The first time can take several minutes.\n\nThis box closes by itself when control is ready.');
   $('start').classList.add('hidden'); $('download').textContent = 'Download again'; $('download').classList.remove('primary');
 };
-$('start').onclick = () => { wizard('Starting control…', 'If the browser asks, choose Open.', true); location.href = 'mirrorlink://start'; };
+$('start').onclick = () => {
+  wizard('Starting control…', 'If the browser asks, choose Open.', true); location.href = 'mirrorlink://start';
+  slowT = setTimeout(() => wizard('Still waiting for control', 'Look for the black window. If there is none, click Download again and open the file.'), 25000);
+};
 function ready() {
   localStorage.setItem('installed', '1');
   if ($('wizard').open) { wizard('✓ Control is ready', ''); setTimeout(() => $('wizard').close(), 1500); }
@@ -166,6 +239,7 @@ function ready() {
 function nextRequest() {
   const r = queue[0]; if (!r || $('ask').open) return;
   $('who').textContent = r.name; $('code').textContent = r.code;
+  $('remember').checked = false; $('laptopName').classList.add('hidden'); $('rememberRow').classList.toggle('hidden', !primary);
   $('ask').showModal();
 }
 async function answer(ok, control) {
@@ -181,12 +255,17 @@ async function answer(ok, control) {
     else {
       busy('Connecting your phone…', 'This takes a few seconds.');
       setTimeout(idle, 15000);
+      const keep = primary && $('remember').checked;
+      if (keep) localStorage.setItem('laptopName', $('laptopName').value.trim() || 'My laptop');
       await addPeer(r, false, control); qrKeys = []; await newQR();
+      if (keep && peers.get(r.id)) trust(peers.get(r.id), control);
       if (control && !agentOK) openWizard();
     }
   }
   nextRequest();
 }
+$('remember').onchange = () => { $('laptopName').value = laptopName(); $('laptopName').classList.toggle('hidden', !$('remember').checked); };
+$('standby').onclick = async () => { if (await share()) renderSaved(); };
 $('allow').onclick = () => answer(true, true);
 $('viewonly').onclick = () => answer(true, false);
 $('deny').onclick = () => answer(false);
@@ -211,14 +290,15 @@ async function share() {
   if (!stream.getAudioTracks().length) notes.push('No sound is being shared. Stop and tick "Also share system audio".');
   if (!wholeScreen()) notes.push('Control is off: it needs "Entire screen" (main monitor).');
   $('shareNote').textContent = notes.join(' ');
-  keepAwake(); render();
+  keepAwake(); render(); renderSaved();
   return true;
 }
 const wholeScreen = () => { const s = stream?.getVideoTracks()[0].getSettings().displaySurface; return !s || s === 'monitor'; };
 async function stopAll() {
   stream?.getTracks().forEach(t => t.stop()); stream = null; lock?.release(); release();
   await Promise.all([...peers.keys()].map(id => kick(id, 'Screen sharing was stopped.')));
-  devices.clear();
+  devices.forEach((d, kid) => d.trusted || devices.delete(kid));
+  renderSaved();
   $('preview').srcObject = null; $('live').classList.add('hidden'); $('shareNote').textContent = '';
 }
 $('stop').onclick = stopAll;
@@ -229,7 +309,7 @@ async function addPeer(c, control, want) {
   let back, devKid = devices.has(c.kid) ? c.kid : null;
   if (!devKid) {
     devKid = randomHex(8); const raw = randomHex(32);
-    devices.set(devKid, { key: await importKey(raw), seen: Date.now(), control: false, want });
+    devices.set(devKid, { key: await importKey(raw), raw, seen: Date.now(), control: false, want });
     back = { kid: devKid, raw };
   }
   const pc = new RTCPeerConnection({ iceServers: cfg.ice });
@@ -260,7 +340,10 @@ async function addPeer(c, control, want) {
   const fast = p.fast = pc.createDataChannel('mv', { ordered: false, maxRetransmits: 0 });
   p.at = { n: 0, x: 0, y: 0, an: 0 };
   fast.onmessage = e => { try { point(p, JSON.parse(e.data)); } catch {} };
-  dc.onopen = () => { tune(p); tell(p); remember(); grant(); };
+  dc.onopen = () => {
+    hello(p);
+    tune(p); tell(p); remember(); grant();
+  };
   dc.onclose = () => { if (peers.get(c.id) === p) drop(c.id); }; // the phone closed the page
   dc.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -274,7 +357,7 @@ async function addPeer(c, control, want) {
       }
       return;
     }
-    if (m.t === 'leave') { devices.delete(p.devKid); post({ type: 'close', id: c.id }); drop(c.id); return; }
+    if (m.t === 'leave') { if (!devices.get(p.devKid)?.trusted) devices.delete(p.devKid); post({ type: 'close', id: c.id }); drop(c.id); return; }
     if (m.p) point(p, m.p); // movement that happened before this click
     if (m.a) point(p, m.a);
     delete m.p; delete m.a;
@@ -332,14 +415,14 @@ function drop(id, wait = 0) {
   if (p.control) release();
   peers.delete(id); clearTimeout(p.goneT); p.track?.stop(); setTimeout(() => p.pc.close(), wait); render();
 }
-// removes the device for good
-async function kick(id, reason) {
+// ends the connection; saved devices stay saved unless "forget" is set
+async function kick(id, reason, forget) {
   const p = peers.get(id); if (!p) return;
   // told directly as well, in case the server link is down at this moment
-  if (p.dc?.readyState === 'open') p.dc.send(JSON.stringify({ t: 'bye', reason }));
+  if (p.dc?.readyState === 'open') p.dc.send(JSON.stringify({ t: 'bye', reason, forget }));
   drop(id, 500);
-  devices.delete(p.devKid);
-  await refuse(p, reason);
+  if (forget || !devices.get(p.devKid)?.trusted) devices.delete(p.devKid);
+  await refuse(p, reason, forget);
 }
 
 // gives control to a phone that was allowed with control, as soon as the helper is ready
@@ -408,7 +491,7 @@ if (known) { sessionStorage.setItem('pin', known); pair(known); }
 
 fetch('/config').then(r => r.json()).then(c => {
   if (spare) return;
-  cfg = c; connect();
+  cfg = c; identify().then(() => { connect(); renderSaved(); });
   $('relay').textContent = { error: '⚠ Relay key rejected or unreachable. Check the TURN settings.' }[c.turn] || '';
 });
 setInterval(() => fetch('/config').then(r => r.json()).then(c => (cfg = c)).catch(() => {}), 3600e3);

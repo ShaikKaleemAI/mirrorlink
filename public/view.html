@@ -112,13 +112,22 @@ const ua = navigator.userAgent;
 const name = (/iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : 'Device') + ' · ' + (/Edg/.test(ua) ? 'Edge' : /Firefox/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari');
 // kept only in this tab, so a reload or locked phone can come back without scanning
 const load = () => { try { const r = JSON.parse(sessionStorage.getItem('resume')); return r?.room === room ? r : null; } catch { return null; } };
+// laptops that said "always allow" are remembered on this device
+const laptops = () => { try { return JSON.parse(localStorage.getItem('laptops')) || []; } catch { return []; } };
+const mine = () => laptops().find(l => l.room === room);
+const keepLaptops = list => localStorage.setItem('laptops', JSON.stringify(list));
+const forgetLaptop = () => keepLaptops(laptops().filter(l => l.room !== room));
 let quality = 'auto';
 let fails = 0, linked = false, relayOff = false;
-let resume = load(), ws, attempt = 0, lostAt = 0, retryT, dropT, soundOn = false;
+let resume = qrKid ? null : load() || mine(), ws, attempt = 0, lostAt = 0, retryT, dropT, soundOn = false;
 
 function show(title, sub = '', code = '') { $('app').classList.add('hidden'); $('gate').classList.remove('hidden'); $('title').textContent = title; $('sub').textContent = sub; $('code').textContent = code; }
 function close() { clearTimeout(retryT); clearTimeout(dropT); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; } if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; } dc = fast = null; setControl(false); }
-function end(msg) { dead = true; close(); resume = null; sessionStorage.removeItem('resume'); $('retry').classList.add('hidden'); show(msg, 'Scan the QR code or type the code on the laptop to connect again.'); }
+function end(msg) {
+  dead = true; close(); resume = null; sessionStorage.removeItem('resume');
+  $('retry').classList.toggle('hidden', !mine());
+  show(msg, mine() ? `${mine().name} is saved on this device.` : 'Scan the QR code or type the code on the laptop to connect again.');
+}
 function remember(r) { resume = { room, kid: r.kid, raw: r.raw }; sessionStorage.setItem('resume', JSON.stringify(resume)); history.replaceState(null, '', `#${room}`); }
 function showApp() {
   if (pc?.connectionState !== 'connected' || v.videoWidth < 16 || $('gate').classList.contains('hidden')) return;
@@ -141,10 +150,10 @@ function lost() {
   lostAt ||= Date.now();
   if (Date.now() - lostAt > 120000) { $('retry').classList.remove('hidden'); return show('Could not reconnect', 'Check the laptop is on and sharing, and put both devices on the same Wi-Fi.'); }
   $('again').textContent = attempt > 2 ? 'Still trying. Same Wi-Fi works best' : 'Reconnecting…';
-  if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show('Reconnecting…');
+  if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show(mine() && !linked ? `Looking for ${mine().name}…` : 'Reconnecting…');
   retryT = setTimeout(connect, Math.min(8000, 500 * 2 ** attempt++));
 }
-$('retry').onclick = () => { $('retry').classList.add('hidden'); lostAt = 0; attempt = 0; fails = 0; show('Reconnecting…'); connect(); };
+$('retry').onclick = () => { $('retry').classList.add('hidden'); dead = false; resume ||= mine(); lostAt = 0; attempt = 0; fails = 0; show('Reconnecting…'); connect(); };
 
 async function connect() {
   close();
@@ -163,13 +172,16 @@ async function connect() {
   sock.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
   async function handle(m) {
     if (sock !== ws) return;
-    if (m.type === 'unknown') return end('This code has expired.');
+    if (m.type === 'unknown') {
+      if (mine()?.kid !== kid) return end('This code has expired.');
+      forgetLaptop(); return end('This laptop removed your device.');
+    }
     if (m.type === 'full') return end('Too many devices are connected.');
     if (m.type === 'away') return alive() ? null : resume ? lost() : end('The laptop is not online.');
     if (m.type !== 'signal' || m.box.kid !== kid) return;
     const d = await unseal(key, 'h', m.box);
     if (d.sid !== sid) return;
-    if (d.bye) return end(d.bye);
+    if (d.bye) { if (d.forget) forgetLaptop(); return end(d.bye); }
     if (d.ice) return pc?.addIceCandidate(d.ice);
     if (!d.sdp) return;
     clearTimeout(dropT);
@@ -212,7 +224,8 @@ async function connect() {
       dc.onopen = () => send({ t: 'quality', v: quality });
       dc.onmessage = ev => {
         const d = JSON.parse(ev.data);
-        if (d.t === 'bye') return end(d.reason);
+        if (d.t === 'bye') { if (d.forget) forgetLaptop(); return end(d.reason); }
+        if (d.t === 'trust' && resume) return keepLaptops([...laptops().filter(l => l.room !== room), { room, kid: resume.kid, raw: resume.raw, name: String(d.name).slice(0, 30) }]);
         if (d.t === 'perm') { setControl(d.control); explain(d); }
               };
     };
