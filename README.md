@@ -13,6 +13,12 @@ Any Node or Docker host with WebSocket support also works (a `Dockerfile` is inc
 2. Other device (phone or another laptop): scan the QR, pick a photo of it, or type the 8-character code shown under it. Then tap **Connect**.
 3. Laptop: tap **Allow**, choose **Entire screen**, turn on system audio.
 
+## Saved devices (connect without asking)
+Tick **Always allow this device** when you allow it. It then appears under **Saved devices** on the laptop, and the
+laptop appears on the other device's home page. Keep the laptop's MirrorLink tab open and sharing. After closing the tab
+or restarting, someone has to click **Start sharing for saved devices** once. Use **Remove** to take access away.
+This cannot wake a powered-off or sleeping laptop, or see or unlock the Windows lock screen.
+
 ## Watching from another laptop
 Open the site, type the code and click **Connect**. Once control is allowed, your mouse, wheel and keyboard work on the
 shared laptop. Use full screen in Chrome or Edge to pass on Esc, Alt+Tab and the Windows key.

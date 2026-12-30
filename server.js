@@ -48,8 +48,9 @@ const server = http.createServer(async (req, res) => {
       '@echo off', 'title MirrorLink control - close this window to stop control',
       `set "SITE=${site}"`, 'set "DIR=%LOCALAPPDATA%\\MirrorLink"', 'set PY=py -3',
       '%PY% --version >nul 2>&1 || set PY=python',
-      '%PY% --version >nul 2>&1 && goto :havepy', 'echo Python is needed once. Installing it...',
-      'winget install -e --id Python.Python.3.12 --scope user',
+      '%PY% --version >nul 2>&1 && goto :havepy', 'echo Python is needed once. Installing it, this can take a few minutes...',
+      // without the accept flags winget stops and waits for a Y that is easy to miss
+      'winget install -e --id Python.Python.3.12 --scope user --accept-source-agreements --accept-package-agreements',
       'set PY="%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe"',
       '%PY% --version >nul 2>&1 || (echo Install Python from python.org, then open this file again. & pause & exit /b)',
       ':havepy', 'if not exist "%DIR%" mkdir "%DIR%"',
@@ -58,9 +59,10 @@ const server = http.createServer(async (req, res) => {
       'reg add "HKCU\\Software\\Classes\\mirrorlink" /ve /d "URL:MirrorLink" /f >nul',
       'reg add "HKCU\\Software\\Classes\\mirrorlink" /v "URL Protocol" /d "" /f >nul',
       'reg add "HKCU\\Software\\Classes\\mirrorlink\\shell\\open\\command" /ve /d "\\"%DIR%\\start.bat\\"" /f >nul',
-      'cd /d "%DIR%"', 'echo Getting ready...',
+      'cd /d "%DIR%"', 'echo Step 1 of 3: Python is ready.', 'echo Step 2 of 3: getting the control app. The first time can take a few minutes...',
       'curl -fsSL "%SITE%/agent.py" -o agent.py || goto :fail', 'curl -fsSL "%SITE%/requirements.txt" -o requirements.txt || goto :fail',
-      '%PY% -m pip install -q -r requirements.txt || goto :fail',
+      '%PY% -m pip install --disable-pip-version-check --prefer-binary -r requirements.txt || goto :fail',
+      'echo Step 3 of 3: starting. Keep this window open.',
       '%PY% agent.py --origin %SITE% --open %SITE%', 'pause', 'exit /b', ':fail', 'echo Setup failed. Check your internet connection and try again.', 'pause', '',
     ].join('\r\n'));
   }
