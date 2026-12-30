@@ -116,7 +116,16 @@ def emergency_stop():
     os._exit(0)
 
 
+def stay_awake():
+    # saved devices can only reach a laptop that has not gone to sleep; this lasts while this window is open
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
+        print("This laptop will not go to sleep while this window is open.")
+
+
 async def main():
+    stay_awake()
     ap = argparse.ArgumentParser()
     ap.add_argument("--origin", action="append", default=[], help="your deployed site, e.g. https://name.onrender.com")
     ap.add_argument("--port", type=int, default=3000, help="local website port")
