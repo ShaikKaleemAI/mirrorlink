@@ -725,15 +725,34 @@ awake();
 $('go').onclick = () => { $('go').classList.add('hidden'); soundOn = true; awake(); show('Connecting…'); connect(); };
 $('leave').onclick = () => { send({ t: 'leave' }); setTimeout(() => end('Disconnected'), 200); };
 if (resume) connect(); else { show('Connect to this screen?', 'You will see and hear the shared screen.'); $('go').classList.remove('hidden'); }
-let last;
+let last, slow = 0, eased = 0;
+// a phone that cannot keep up shows old pictures: step the quality down by itself until it can
+const LIGHTER = { ultra: 'hd', hd: 'auto', auto: 'saver', smooth: 'saver' };
+function setQuality(q) {
+  quality = q; send({ t: 'quality', v: q });
+  const b = $('sheet').querySelector(`[data-q="${q}"]`);
+  $('qName').textContent = b.querySelector('b').textContent.split(' ')[0];
+  $('sheet').querySelectorAll('[data-q]').forEach(o => o.classList.toggle('on', o === b));
+}
+function keepUp(delay, ping) {
+  slow = delay > 200 || ping > 350 ? slow + 1 : 0;
+  if (!phoneState?.phone || slow < 4 || !LIGHTER[quality] || Date.now() - eased < 10000) return;
+  slow = 0; eased = Date.now(); setQuality(LIGHTER[quality]);
+  hint('The picture was falling behind, so the quality was lowered.');
+}
 setInterval(async () => {
   if (!pc || dead) return;
   const s = await pc.getStats(); let vid, pair;
   s.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video') vid = r; if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
   if (!vid) return;
   const mbps = last ? ((vid.bytesReceived - last.b) * 8 / (vid.timestamp - last.t) / 1000).toFixed(1) : '0';
-  last = { b: vid.bytesReceived, t: vid.timestamp };
+  // how long pictures wait on this device before they are shown
+  const shown = (vid.jitterBufferEmittedCount || 0) - (last?.n || 0);
+  const delay = last && shown > 0 ? Math.round(((vid.jitterBufferDelay || 0) - last.d) * 1000 / shown) : 0;
+  last = { b: vid.bytesReceived, t: vid.timestamp, n: vid.jitterBufferEmittedCount || 0, d: vid.jitterBufferDelay || 0 };
+  keepUp(delay, Math.round((pair?.currentRoundTripTime || 0) * 1000));
+  const codec = s.get(vid.codecId)?.mimeType?.split('/')[1] || '';
   const relay = pair && s.get(pair.localCandidateId)?.candidateType === 'relay';
-  $('stats').textContent = `${vid.frameHeight || 0}p · ${Math.round(vid.framesPerSecond || 0)} fps · ${mbps} Mbps · ${Math.round((pair?.currentRoundTripTime || 0) * 1000)} ms · ${relay ? 'relay' : 'direct'}`;
+  $('stats').textContent = `${vid.frameHeight || 0}p · ${Math.round(vid.framesPerSecond || 0)} fps · ${mbps} Mbps · ${Math.round((pair?.currentRoundTripTime || 0) * 1000)} ms · ${relay ? 'relay' : 'direct'} · wait ${delay} ms · ${codec}${compat ? ' safe mode' : ''}`;
 }, 1000);
 </script></body></html>

@@ -67,6 +67,13 @@ final class RtcPeer implements Host.Peer {
             int[] size = size();
             width = size[0]; height = size[1];
             capturer.startCapture(width, height, 60);
+            // some video chips hold the last pictures back until more arrive, so a still screen showed an old one:
+            // send the current picture again ten times a second (unchanged pictures cost almost nothing)
+            helper.getHandler().postDelayed(new Runnable() { public void run() {
+                if (closed) return;
+                helper.forceFrame();
+                helper.getHandler().postDelayed(this, 100);
+            } }, 1000);
             track = factory.createVideoTrack("screen", source);
             if (withSound) {
                 PhoneAudio.projection = capturer.getMediaProjection();
@@ -282,13 +289,16 @@ final class RtcPeer implements Host.Peer {
         RtpParameters p = sender.getParameters();
         if (p.encodings.isEmpty()) return;
         RtpParameters.Encoding e = p.encodings.get(0);
-        int bitrate = 4000000, fps = 30; // steady is better than sharp: less to compress and send
+        int bitrate = 3000000, fps = 30; // steady is better than sharp: less to compress and send
         double scale = 1.25; // about 720p: quick to encode, so touches show sooner
         p.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
-        if (quality.equals("ultra")) { bitrate = 12000000; scale = 1; p.degradationPreference = RtpParameters.DegradationPreference.BALANCED; }
-        else if (quality.equals("hd")) { bitrate = 8000000; scale = 1; fps = 30; }
-        else if (quality.equals("smooth")) { bitrate = 3000000; scale = 2; fps = 60; }
+        if (quality.equals("ultra")) { bitrate = 8000000; scale = 1; }
+        else if (quality.equals("hd")) { bitrate = 5000000; scale = 1; }
+        else if (quality.equals("smooth")) { bitrate = 2500000; scale = 2; fps = 60; }
         else if (quality.equals("saver")) { bitrate = 900000; scale = 2; fps = 20; }
+        if (Video.software) { // the main processor only keeps up with a small picture
+            bitrate = Math.min(bitrate, 1500000); scale = Math.max(scale, 2); fps = Math.min(fps, 24);
+        }
         e.maxBitrateBps = bitrate;
         e.maxFramerate = fps;
         e.scaleResolutionDownBy = scale;
