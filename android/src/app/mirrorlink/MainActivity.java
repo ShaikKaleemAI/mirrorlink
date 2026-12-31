@@ -325,7 +325,15 @@ public class MainActivity extends Activity {
             b.setTitle(r.name + " wants to connect");
             b.setMessage("Check that the other device shows " + r.code + ".\n\nAllow only your own devices or people you know. Never a caller or a stranger.");
             b.setView(always);
-            b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, true, always.isChecked()); } });
+            // only offer control when this app can actually give it
+            if (hasControl()) b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                host.answer(r.id, true, true, always.isChecked());
+                if (ControlService.instance == null) {
+                    Toast.makeText(MainActivity.this, "One more step: turn on MirrorLink control", Toast.LENGTH_LONG).show();
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                }
+            } });
+            else b.setMessage("Check that the other device shows " + r.code + ".\n\nThis is the standard app: the other device can watch but not control. Allow only people you know.");
             b.setNeutralButton("View only", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, false, always.isChecked()); } });
             b.setNegativeButton("Deny", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, false, false, false); } });
         }

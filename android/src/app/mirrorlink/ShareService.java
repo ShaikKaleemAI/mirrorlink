@@ -36,6 +36,14 @@ public class ShareService extends Service implements Host.Device {
                 && c.checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
+    static boolean hasControl(Context c) {
+        try {
+            for (android.content.pm.ServiceInfo s : c.getPackageManager().getPackageInfo(c.getPackageName(), android.content.pm.PackageManager.GET_SERVICES).services)
+                if (s.name.endsWith("ControlService")) return true;
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
@@ -54,6 +62,7 @@ public class ShareService extends Service implements Host.Device {
 
     private void start(Intent permission, final String site) {
         instance = this;
+        Host.controlEdition = hasControl(this);
         foreground("Waiting for a device to connect"); // must be showing before the screen is captured
         try {
             screen = new RtcPeer.Screen(this, permission, wantsSound(this), new Runnable() { public void run() { stopSelf(); } });
@@ -71,7 +80,22 @@ public class ShareService extends Service implements Host.Device {
             changed();
         } };
         loadIce(site);
+        displays().registerDisplayListener(turned, main);
     }
+
+    private android.hardware.display.DisplayManager displays() { return (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE); }
+
+    private final Runnable resize = new Runnable() { public void run() { if (screen != null) screen.rotated(); } };
+    private final android.hardware.display.DisplayManager.DisplayListener turned = new android.hardware.display.DisplayManager.DisplayListener() {
+        public void onDisplayAdded(int id) { }
+        public void onDisplayRemoved(int id) { }
+        public void onDisplayChanged(int id) {
+            if (id != android.view.Display.DEFAULT_DISPLAY) return;
+            resize.run();
+            main.removeCallbacks(resize);
+            main.postDelayed(resize, 700); // the new size can arrive a moment late
+        }
+    };
 
     // the site's relay settings, the same ones the browsers use
     private void loadIce(final String site) {
@@ -96,6 +120,8 @@ public class ShareService extends Service implements Host.Device {
     @Override public void onDestroy() {
         instance = null;
         ControlService.onChange = null;
+        displays().unregisterDisplayListener(turned);
+        main.removeCallbacks(resize);
         final RtcPeer.Screen s = screen;
         screen = null;
         if (host != null) {
@@ -169,7 +195,7 @@ public class ShareService extends Service implements Host.Device {
             b.addAction(R.drawable.notify, "Allow", command(2, reply(r.id, true, true)));
             b.addAction(R.drawable.notify, "Deny", command(3, reply(r.id, false, false)));
         } else {
-            b.addAction(R.drawable.notify, "Allow", command(2, reply(r.id, true, true)));
+            if (canControl()) b.addAction(R.drawable.notify, "Allow", command(2, reply(r.id, true, true)));
             b.addAction(R.drawable.notify, "View only", command(4, reply(r.id, true, false)));
             b.addAction(R.drawable.notify, "Deny", command(3, reply(r.id, false, false)));
         }

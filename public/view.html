@@ -29,7 +29,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 .bar{position:relative;z-index:5;display:flex;gap:6px;padding:6px calc(6px + env(safe-area-inset-right)) 6px 6px;overflow-x:auto;background:var(--bg);flex:none}
 .bar button,.bar select{flex:none;padding:8px 11px;font-size:13px}
 #kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px}
-#stats{position:absolute;left:8px;top:8px;font-size:11px;background:#0009;padding:3px 8px;border-radius:6px;pointer-events:none}
+#stats{position:absolute;left:8px;bottom:8px;font-size:11px;background:#0009;padding:3px 8px;border-radius:6px;pointer-events:none}
 #again{position:absolute;left:50%;top:44px;transform:translateX(-50%);white-space:nowrap;background:#000b;padding:4px 14px;border-radius:20px;font-size:13px;pointer-events:none}
 @media (orientation:landscape) and (max-height:500px){.bar{padding:3px 6px}.bar button,.bar select{padding:4px 9px}}
 #rail{position:absolute;right:6px;top:4px;display:flex;gap:6px;z-index:5}
@@ -73,7 +73,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
   </div>
   <div id="main">
   <div id="dockL" class="hidden"></div>
-  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="hint" class="hidden"></div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
+  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="hint" class="hidden"></div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railTurn" class="hidden" aria-label="Rotate picture" title="Rotate picture">⟳</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
   <div id="dockR" class="hidden"><div id="dockTools"><button id="dockSet">⚙ Settings</button><button id="float">⧉ Float</button></div></div>
   </div>
   <div id="nav" class="phonebar hidden" aria-label="Phone buttons">
@@ -241,7 +241,7 @@ async function connect() {
         if (d.t === 'bye') { if (d.forget) forgetLaptop(); return end(d.reason); }
         if (d.t === 'paused') { held = d.on; $('paused').classList.toggle('hidden', !held); return showApp(); }
         if (d.t === 'trust' && resume) return keepLaptops([...laptops().filter(l => l.room !== room), { room, kid: resume.kid, raw: resume.raw, name: String(d.name).slice(0, 30) }]);
-        if (d.t === 'perm') { setControl(d.control); explain(d); phoneButtons(d); }
+        if (d.t === 'perm') { setControl(d.control); explain(d); phoneButtons(d); if (d.phone) watchPicture(); }
               };
     };
     await peer.setRemoteDescription(d.sdp);
@@ -269,6 +269,7 @@ function sendPointer() {
   clearTimeout(settleT); settleT = setTimeout(() => put(dc, { t: 'sync', p: pointer(), a: pointer() }), 50); // final position, guaranteed
 }
 function send(m) {
+  if (rot && (m.t === 'rel' || m.t === 'scroll')) { const [dx, dy] = turn(m.dx, m.dy); m = { ...m, dx, dy }; }
   if (m.t === 'rel') {
     if (absolute) { absolute = false; }
     mx += m.dx; my += m.dy;
@@ -282,12 +283,13 @@ function send(m) {
 }
 function drawCursor() {
   const b = box(), el = $('cursor');
-  el.style.transform = `translate(${tx + (b.x + cur.x * b.w) * z}px,${ty + (b.y + cur.y * b.h) * z}px) scale(${opt.size})`;
+  const [u, w] = toShown(cur.x, cur.y);
+  el.style.transform = `translate(${tx + (b.x + u * b.w) * z}px,${ty + (b.y + w * b.h) * z}px) scale(${opt.size})`;
 }
 let locked = false;
 function explain(d) {
   const device = d.phone ? 'phone' : 'laptop';
-  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? 'Control is off. In the MirrorLink app on the phone, turn on MirrorLink control.' : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
+  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? (d.installed ? 'Control is off. On the phone, turn on MirrorLink control in Accessibility settings.' : 'This phone has the standard app: watching only. Control needs the control edition.') : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
     : !d.screen ? 'Control needs "Entire screen". Share again on the laptop.' : `Control is off. Ask, then click Allow on the ${device}.`;
   $('ask').classList.toggle('hidden', held || !d.helper || !d.screen);
   $('ask').textContent = 'Ask for control';
@@ -306,7 +308,7 @@ let phoneSeen = false, phoneState = null, hintT;
 function phoneButtons(d) {
   phoneState = d;
   if (d.phone && !d.audio) $('sound').classList.add('hidden'); // this phone is not sending sound
-  $('nav').classList.toggle('hidden', !d.phone); $('shade').classList.toggle('hidden', !d.phone);
+  $('nav').classList.toggle('hidden', !d.phone); $('shade').classList.toggle('hidden', !d.phone); $('railTurn').classList.toggle('hidden', !d.phone);
   // a phone is touched directly, so the mouse pad starts closed and does not cover the picture
   if (d.phone && !phoneSeen) { phoneSeen = true; showWin('padWin', false); }
   drawCursor();
@@ -322,7 +324,8 @@ document.querySelectorAll('.phonebar button').forEach(b => (b.onclick = () => {
   buzz(10);
   if (!control) {
     if (phoneState?.helper) { send({ t: 'ask' }); return hint('Tap Allow on the phone to start control.'); }
-    return hint('To control the phone, install the control edition of the app and turn on MirrorLink control.');
+    return hint(phoneState?.installed ? 'One step left on the phone: Settings, Accessibility, MirrorLink control, turn it on.'
+      : 'This phone has the standard app, which can only be watched. Control needs the control edition, installed with a USB cable.');
   }
   const keys = NAV[b.dataset.nav];
   if (!keys) return send({ t: 'nav', a: b.dataset.nav });
@@ -332,16 +335,31 @@ document.querySelectorAll('.phonebar button').forEach(b => (b.onclick = () => {
 
 /* ---- zoom + coordinates ---- */
 let z = 1, tx = 0, ty = 0;
-const apply = () => { v.style.transformOrigin = '0 0'; v.style.transform = `translate(${tx}px,${ty}px) scale(${z})`; };
+let rot = 0; // quarter turns of the picture, chosen on this device
+function apply() {
+  const W = stage.clientWidth, H = stage.clientHeight, side = rot % 2;
+  // turned sideways, the video box swaps width and height and stays centred
+  Object.assign(v.style, side ? { width: H + 'px', height: W + 'px', left: (W - H) / 2 + 'px', top: (H - W) / 2 + 'px', objectPosition: '50% 50%' }
+    : { width: '', height: '', left: '', top: '', objectPosition: '' });
+  v.style.transformOrigin = side ? `${(H - W) / 2}px ${(W - H) / 2}px` : '0 0';
+  v.style.transform = `translate(${tx}px,${ty}px) scale(${z})`
+    + (rot ? ` translate(${W / 2}px,${H / 2}px) rotate(${rot * 90}deg) translate(${-W / 2}px,${-H / 2}px)` : '');
+}
+// between the picture as shown and the shared screen as it really is
+const fromShown = (u, w) => [[u, w], [w, 1 - u], [1 - u, 1 - w], [1 - w, u]][rot];
+const toShown = (x, y) => [[x, y], [1 - y, x], [1 - x, 1 - y], [y, 1 - x]][rot];
+const turn = (dx, dy) => [[dx, dy], [dy, -dx], [-dx, -dy], [-dy, dx]][rot];
 function box() { // displayed video picture, in stage pixels before zoom
-  const W = stage.clientWidth, H = stage.clientHeight, s = Math.min(W / (v.videoWidth || 16), H / (v.videoHeight || 9));
-  const w = (v.videoWidth || 16) * s, h = (v.videoHeight || 9) * s;
-  return { x: (W - w) / 2, y: stage.classList.contains('top') ? 0 : (H - h) / 2, w, h };
+  const W = stage.clientWidth, H = stage.clientHeight, side = rot % 2;
+  const vw = (side ? v.videoHeight : v.videoWidth) || (side ? 9 : 16), vh = (side ? v.videoWidth : v.videoHeight) || (side ? 16 : 9);
+  const s = Math.min(W / vw, H / vh), w = vw * s, h = vh * s;
+  return { x: (W - w) / 2, y: !rot && stage.classList.contains('top') ? 0 : (H - h) / 2, w, h };
 }
 const clamp = n => Math.min(1, Math.max(0, n));
 function norm(px, py) {
   const r = stage.getBoundingClientRect(), b = box();
-  return { x: clamp(((px - r.left - tx) / z - b.x) / b.w), y: clamp(((py - r.top - ty) / z - b.y) / b.h) };
+  const [x, y] = fromShown(clamp(((px - r.left - tx) / z - b.x) / b.w), clamp(((py - r.top - ty) / z - b.y) / b.h));
+  return { x, y };
 }
 const move = () => send({ t: 'move', ...cur });
 const click = (b = 'left') => { send({ t: 'down', b }); send({ t: 'up', b }); };
@@ -390,7 +408,8 @@ stage.addEventListener('pointermove', e => {
   if (!moved) { moved = true; clearTimeout(holdT); if (!trackpad) { send({ t: 'down', b: 'left' }); dragging = true; } }
   if (trackpad) {
     const b = box();
-    cur = { x: clamp(cur.x + (e.clientX - start.lx) * 1.6 / b.w), y: clamp(cur.y + (e.clientY - start.ly) * 1.6 / b.h) };
+    const [dx, dy] = turn((e.clientX - start.lx) * 1.6 / b.w, (e.clientY - start.ly) * 1.6 / b.h);
+    cur = { x: clamp(cur.x + dx), y: clamp(cur.y + dy) };
     start.lx = e.clientX; start.ly = e.clientY;
   } else cur = norm(e.clientX, e.clientY);
   if (!pending) pending = requestAnimationFrame(() => { pending = 0; move(); });
@@ -565,6 +584,41 @@ $('padBtn').onclick = $('railMouse').onclick = () => showWin('padWin', $('padWin
 $('railKey').onclick = () => $('kbBtn').click();
 $('railQ').onclick = () => $('qBtn').click();
 $('railFull').onclick = () => $('full').click();
+$('railTurn').onclick = () => { rot = (rot + 1) % 4; z = 1; tx = ty = 0; apply(); drawCursor(); };
+new ResizeObserver(() => { apply(); drawCursor(); }).observe(stage);
+
+/* ---- a phone turned sideways (a video or a game) fills the screen by itself ---- */
+let wide = null, autoFull = false;
+v.addEventListener('resize', () => {
+  if (!phoneState?.phone || v.videoWidth < 16) return;
+  const now = v.videoWidth > v.videoHeight;
+  if (now === wide) return;
+  wide = now;
+  if (now && !isFull()) { autoFull = true; immersive(true); }
+  else if (!now && autoFull) { autoFull = false; if (!document.fullscreenElement) immersive(false); }
+  apply(); drawCursor();
+});
+
+/* ---- a black picture means the phone's video chip failed: reconnect once and have it compress in software ---- */
+let compat = false, watchT;
+function blank() {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, 32, 32);
+  return g.getImageData(0, 0, 32, 32).data.every((n, i) => i % 4 === 3 || n < 12);
+}
+function watchPicture() {
+  clearTimeout(watchT);
+  const peer = pc;
+  watchT = setTimeout(async () => {
+    if (pc !== peer || held || document.hidden || !alive()) return;
+    let frames = 0;
+    (await peer.getStats()).forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'video') frames = r.framesDecoded || 0; });
+    if (pc !== peer || (frames && !blank())) return;
+    if (compat) return hint('The picture is black. Unlock the phone. Banking apps and private tabs hide their screen on purpose.');
+    compat = true; send({ t: 'quality', v: 'compat' }); hint('Black picture. Switching the video mode…');
+    setTimeout(() => pc === peer && lost(), 500);
+  }, 6000);
+}
 
 /* ---- full screen: sideways, the mouse sits beside the picture instead of over it ---- */
 let floatPad = false;

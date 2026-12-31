@@ -41,11 +41,10 @@ final class RtcPeer implements Host.Peer {
         private int width, height;
         volatile List<PeerConnection.IceServer> ice = new ArrayList<>();
         private boolean closed;
-        private final boolean fast;
 
         Screen(Context c, Intent permission, boolean withSound, final Runnable ended) {
             context = c.getApplicationContext();
-            fast = context.getSharedPreferences("mirrorlink", Context.MODE_PRIVATE).getBoolean("fast", true);
+            Video.software = !context.getSharedPreferences("mirrorlink", Context.MODE_PRIVATE).getBoolean("fast", true);
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions());
             egl = EglBase.create();
             // tuned for music and video, not for a voice call
@@ -237,7 +236,7 @@ final class RtcPeer implements Host.Peer {
         final PeerConnection current = pc;
         pc.createOffer(new Sdp() {
             @Override public void onCreateSuccess(SessionDescription d) {
-                String stereo = (screen.fast ? Video.preferH264(d.description) : d.description).replace("useinbandfec=1", "useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000");
+                String stereo = Video.prefer(d.description, Video.software ? "VP8" : "H264").replace("useinbandfec=1", "useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000");
                 current.setLocalDescription(new Sdp(), new SessionDescription(d.type, stereo));
                 events.sdp(stereo);
             }
@@ -273,6 +272,7 @@ final class RtcPeer implements Host.Peer {
     }
 
     public synchronized void quality(String q) {
+        if (q.equals("compat")) { Video.software = true; return; } // used by the next connection
         quality = q;
         tune();
     }

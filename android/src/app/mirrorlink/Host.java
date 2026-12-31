@@ -9,6 +9,9 @@ import org.json.*;
  * Plain Java (no Android classes) so it can be tested on a computer. Everything runs on one thread.
  */
 final class Host implements Ws.Listener {
+    /** true in the edition of the app that is able to control the phone */
+    static volatile boolean controlEdition;
+
     interface Peer { void offer(); void answer(String sdp); void ice(JSONObject candidate); void send(String s); void quality(String q); void close(); }
     interface PeerEvents { void sdp(String sdp); void ice(JSONObject candidate); void open(); void message(String s); void state(String state); }
     interface Device {
@@ -312,7 +315,7 @@ final class Host implements Ws.Listener {
 
     private void tell(Live p) throws JSONException {
         if (p.open) p.peer.send(new JSONObject().put("t", "perm").put("control", p.control && device.canControl())
-                .put("helper", device.canControl()).put("screen", true).put("phone", true).put("audio", device.sound()).toString());
+                .put("helper", device.canControl()).put("screen", true).put("phone", true).put("audio", device.sound()).put("installed", controlEdition).toString());
     }
 
     /** call after the remote control setting is switched on or off */
