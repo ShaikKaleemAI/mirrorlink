@@ -134,6 +134,12 @@ addEventListener('pageshow', e => e.persisted && start());
 let wasOn = false;
 document.addEventListener('visibilitychange', () => { if (document.hidden) { wasOn = !!stream; stop(); } else if (wasOn) start(); });
 const desktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
-if (desktop) { $('start').classList.remove('hidden'); $('note').textContent = 'Type the code shown on the other screen, or use your camera or a photo.'; }
+// inside the Android app: it has its own Share button, and may hand over a typed code
+if (/MirrorLinkApp/.test(navigator.userAgent)) $('show').classList.add('hidden');
+const given = /^#code=([A-Za-z0-9]{8})$/.exec(location.hash);
+if (given) {
+  history.replaceState(null, '', '/');
+  $('short').value = showCode(cleanCode(given[1])); $('start').classList.remove('hidden'); $('enter').requestSubmit();
+} else if (desktop) { $('start').classList.remove('hidden'); $('note').textContent = 'Type the code shown on the other screen, or use your camera or a photo.'; }
 else start();
 </script></body></html>

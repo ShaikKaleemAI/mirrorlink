@@ -15,6 +15,8 @@ final class Host implements Ws.Listener {
         Peer newPeer(PeerEvents events) throws Exception;
         /** true if remote control is switched on in the phone's settings */
         boolean canControl();
+        /** true if the phone's sound is being shared */
+        boolean sound();
         void input(JSONObject m);
         void releaseInput();
         String load(String key);
@@ -310,7 +312,7 @@ final class Host implements Ws.Listener {
 
     private void tell(Live p) throws JSONException {
         if (p.open) p.peer.send(new JSONObject().put("t", "perm").put("control", p.control && device.canControl())
-                .put("helper", device.canControl()).put("screen", true).put("phone", true).toString());
+                .put("helper", device.canControl()).put("screen", true).put("phone", true).put("audio", device.sound()).toString());
     }
 
     /** call after the remote control setting is switched on or off */

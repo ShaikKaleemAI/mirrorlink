@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,8 +30,9 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int BG = 0xff0e1116, CARD = 0xff181d25, TEXT = 0xffeef1f6, MUTE = 0xff9aa4b2, ACCENT = 0xff4f8cff, RED = 0xffd9534f;
     private EditText address;
-    private Button start, control;
-    private LinearLayout live, peers, saved, setup;
+    private Button start, stop, control;
+    private LinearLayout live, peers, saved, setup, watch, place;
+    private EditText typed;
     private ImageView qr;
     private TextView code, status, controlNote;
     private String drawn = "", savedShown = null, peersShown = null;
@@ -45,21 +47,50 @@ public class MainActivity extends Activity {
         LinearLayout root = column();
         root.setPadding(dp(16), dp(20), dp(16), dp(32));
         root.addView(label("MirrorLink", 26, TEXT, true));
-        root.addView(label("Share this phone's screen and control it from another device.", 14, MUTE, false));
+        root.addView(label("See and control another screen, or share this phone's.", 14, MUTE, false));
+
+        watch = card(root);
+        watch.addView(label("Connect to another screen", 17, TEXT, true));
+        Button scan = button("Scan QR code", ACCENT);
+        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
+        watch.addView(scan, spaced());
+        typed = new EditText(this);
+        typed.setTextColor(TEXT);
+        typed.setHintTextColor(MUTE);
+        typed.setHint("Or type the code, e.g. ABCD-2345");
+        typed.setSingleLine(true);
+        typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        watch.addView(typed, spaced());
+        Button connect = button("Connect with code", 0xff2b3444);
+        connect.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String c = typed.getText().toString().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+            if (c.length() != 8) typed.setError("The code has 8 letters and numbers");
+            else browse("/#code=" + c);
+        } });
+        watch.addView(connect, spaced());
+        Button mine = button("Saved devices and photo scan", 0xff2b3444);
+        mine.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
+        watch.addView(mine, spaced());
 
         setup = card(root);
-        setup.addView(label("Your MirrorLink website", 14, MUTE, false));
-        address = new EditText(this);
-        address.setTextColor(TEXT);
-        address.setHintTextColor(MUTE);
-        address.setHint("https://your-site.onrender.com");
-        address.setSingleLine(true);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(prefs().getString("site", ""));
-        setup.addView(address);
+        setup.addView(label("Share this phone", 17, TEXT, true));
+        if (Build.VERSION.SDK_INT >= 29) {
+            CheckBox sound = new CheckBox(this);
+            sound.setText("Share the phone's sound");
+            sound.setTextColor(TEXT);
+            sound.setChecked(prefs().getBoolean("sound", true));
+            sound.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton v, boolean on) { prefs().edit().putBoolean("sound", on).apply(); }
+            });
+            setup.addView(sound);
+            setup.addView(label("Android calls this permission \"record audio\". MirrorLink uses it only for what the phone is playing, never the microphone.", 12, MUTE, false));
+        } else setup.addView(label("Sharing the phone's sound needs Android 10 or newer.", 12, MUTE, false));
         start = button("Share my screen", ACCENT);
         start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
-        root.addView(start, spaced());
+        setup.addView(start, spaced());
+        stop = button("Stop sharing", RED);
+        stop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
+        root.addView(stop, spaced());
 
         live = card(root);
         status = label("", 15, TEXT, true);
@@ -91,6 +122,19 @@ public class MainActivity extends Activity {
         c.addView(control, spaced());
 
         saved = card(root);
+
+        place = card(root);
+        place.addView(label("Your MirrorLink website (needed once)", 14, MUTE, false));
+        address = new EditText(this);
+        address.setTextColor(TEXT);
+        address.setHintTextColor(MUTE);
+        address.setHint("https://your-site.onrender.com");
+        address.setSingleLine(true);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(prefs().getString("site", ""));
+        setup.addView(address);
+        if (address.getText().length() == 0) address.setText(getString(R.string.site));
+        place.addView(address);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -125,13 +169,42 @@ public class MainActivity extends Activity {
         return u.getScheme() + "://" + u.getEncodedAuthority();
     }
 
-    private void toggle() {
-        if (ShareService.instance != null) { stopService(new Intent(this, ShareService.class)); return; }
+    /** the control edition declares the accessibility service; the standard one does not */
+    private boolean hasControl() {
+        try { getPackageManager().getServiceInfo(new android.content.ComponentName(this, ControlService.class), 0); return true; }
+        catch (PackageManager.NameNotFoundException e) { return false; }
+    }
+
+    private String site() {
         String site = clean(address.getText().toString());
-        if (site == null) { address.setError("Type your website's address"); return; }
+        if (site == null) { address.setError("Type your website's address"); address.requestFocus(); return null; }
         address.setText(site);
         prefs().edit().putString("site", site).apply();
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 3);
+        return site;
+    }
+
+    private void browse(String path) {
+        String site = site();
+        if (site != null) startActivity(new Intent(this, WebActivity.class).putExtra("url", site + path));
+    }
+
+    private void toggle() {
+        if (ShareService.instance != null) { stopService(new Intent(this, ShareService.class)); return; }
+        if (site() == null) return;
+        java.util.List<String> want = new java.util.ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 29 && prefs().getBoolean("sound", true)
+                && checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED)
+            want.add("android.permission.RECORD_AUDIO");
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            want.add("android.permission.POST_NOTIFICATIONS");
+        if (want.isEmpty()) capture();
+        else requestPermissions(want.toArray(new String[0]), 4);
+    }
+
+    // sharing goes ahead with or without sound
+    @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) { if (request == 4) capture(); }
+
+    private void capture() {
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         Intent ask = m.createScreenCaptureIntent();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -170,15 +243,18 @@ public class MainActivity extends Activity {
         ShareService s = ShareService.instance;
         Host host = s == null ? null : s.host();
         boolean on = host != null;
-        start.setText(on ? "Stop sharing" : "Share my screen");
-        tint(start, on ? RED : ACCENT);
+        stop.setVisibility(on ? View.VISIBLE : View.GONE);
+        watch.setVisibility(on ? View.GONE : View.VISIBLE);
+        place.setVisibility(on ? View.GONE : View.VISIBLE);
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
-        controlNote.setText(ControlService.instance != null
+        control.setVisibility(View.GONE);
+        if (!hasControl()) controlNote.setText("Devices you allow can watch this phone. To let them tap and type, install the control edition from your computer (see your website's phone page).");
+        else controlNote.setText(ControlService.instance != null
                 ? "✓ Remote control is on. Devices you allow can tap, swipe and type. You can switch it off in Accessibility settings."
                 : "Remote control is off. To let an allowed device tap, swipe and type: open Accessibility settings, choose MirrorLink control and turn it on."
                 + (Build.VERSION.SDK_INT >= 33 ? "\n\nIf Android says \"Restricted setting\": open this app's info page, tap ⋮ at the top, choose \"Allow restricted settings\", then try again." : ""));
-        control.setVisibility(ControlService.instance != null ? View.GONE : View.VISIBLE);
+        if (hasControl() && ControlService.instance == null) control.setVisibility(View.VISIBLE);
         if (!on) {
             saved.setVisibility(View.GONE);
             savedShown = peersShown = null;

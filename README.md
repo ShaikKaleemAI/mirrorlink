@@ -54,17 +54,14 @@ The site hands short-lived relay credentials to its visitors, so watch your usag
 - 6 viewers per laptop by default (`MAX_VIEWERS`). Run one server instance.
 - Control covers the main monitor, not Windows admin prompts or the lock screen.
 
-## Sharing an Android phone (the MirrorLink app)
+## The Android app
 
-A phone's browser cannot capture or control the phone, so on Android **Show my QR** opens `/phone`, which offers
-`public/MirrorLink.apk`. The app shows its own QR code and typed code; any browser that scans or types it can watch,
-and control after the phone owner allows it. The same relay and encryption are used, so nothing is stored.
+`public/MirrorLink.apk` (standard) scans or takes a code to watch and control other screens, and shares the phone's
+screen and, on Android 10+, its playback sound (never the microphone).
 
-- Android 7 or newer. Screen and control only, no phone sound.
-- Install: allow the browser to install apps, then in the app tap **Share my screen** and choose the entire screen.
-- Control: turn on **MirrorLink control** under Accessibility. Android 13+ may first need "Allow restricted settings"
-  on the app's info page. Keyboard input goes into the focused text box.
-- While watching a phone, the viewer shows Back, Home, Recent apps and Notifications buttons (when control is allowed).
-- iPhone and iPad cannot be shared this way.
+`public/MirrorLink-control.apk` (control edition) also lets an approved device tap and type. It uses Android's
+Accessibility service, and Play Protect blocks such apps when installed from a download (in India and some other
+countries), so install it with `adb install -r MirrorLink-control.apk`. Publishing on Google Play is the other route.
 
-Rebuilding the app: see `android/build.sh`. Sign updates with the same keystore, or phones must uninstall the old app first.
+Both have the same package name and signing key, so one can be installed over the other.
+Rebuild with `android/build.sh` (set `SITE` to fill in your address). Keep the keystore private.

@@ -30,6 +30,12 @@ public class ShareService extends Service implements Host.Device {
 
     Host host() { return host; }
 
+    /** Android 10+, allowed by the owner, and not switched off in the app */
+    static boolean wantsSound(Context c) {
+        return Build.VERSION.SDK_INT >= 29 && c.getSharedPreferences("mirrorlink", MODE_PRIVATE).getBoolean("sound", true)
+                && c.checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
@@ -41,7 +47,8 @@ public class ShareService extends Service implements Host.Device {
             if (id.startsWith("control:")) host.answerControl(id, yes);
             else host.answer(id, yes, i.getBooleanExtra("control", false), false);
             manager().cancel(2);
-        } else if (!"start".equals(action)) stopSelf();
+        } else if ("repost".equals(action) && host != null) changed();
+        else if (!"start".equals(action)) stopSelf();
         return START_NOT_STICKY;
     }
 
@@ -49,7 +56,7 @@ public class ShareService extends Service implements Host.Device {
         instance = this;
         foreground("Waiting for a device to connect"); // must be showing before the screen is captured
         try {
-            screen = new RtcPeer.Screen(this, permission, new Runnable() { public void run() { stopSelf(); } });
+            screen = new RtcPeer.Screen(this, permission, wantsSound(this), new Runnable() { public void run() { stopSelf(); } });
         } catch (Exception e) {
             android.util.Log.e("MirrorLink", "capture", e);
             android.widget.Toast.makeText(this, "Could not capture the screen: " + e.getMessage(), 1).show();
@@ -130,10 +137,16 @@ public class ShareService extends Service implements Host.Device {
     }
 
     private void foreground(String text) {
-        startForeground(1, builder("sharing", "Screen sharing", 2)
+        Notification n = builder("sharing", "Screen sharing", 2)
                 .setContentTitle("Your screen is being shared").setContentText(text).setOngoing(true).setContentIntent(open())
                 .addAction(R.drawable.notify, "Stop sharing", command(1, new Intent(this, ShareService.class).setAction("stop")))
-                .build());
+                .setDeleteIntent(command(5, new Intent(this, ShareService.class).setAction("repost"))) // Android 14 lets it be swiped away
+                .build();
+        if (Build.VERSION.SDK_INT >= 29) {
+            int type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            if (Build.VERSION.SDK_INT >= 30 && wantsSound(this)) type |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            startForeground(1, n, type);
+        } else startForeground(1, n);
     }
 
     private Intent reply(String id, boolean yes, boolean control) {
@@ -166,6 +179,7 @@ public class ShareService extends Service implements Host.Device {
     /* ---- what Host asks of the phone ---- */
     public Host.Peer newPeer(Host.PeerEvents events) { return new RtcPeer(screen, events); }
     public boolean canControl() { return ControlService.instance != null; }
+    public boolean sound() { return screen != null && screen.sound != null; }
     public void input(JSONObject m) { ControlService c = ControlService.instance; if (c != null) c.input(m); }
     public void releaseInput() { ControlService c = ControlService.instance; if (c != null) c.release(); }
     private SharedPreferences prefs() { return getSharedPreferences("mirrorlink", MODE_PRIVATE); }

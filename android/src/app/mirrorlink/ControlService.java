@@ -1,6 +1,7 @@
 package app.mirrorlink;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.graphics.Path;
 import android.os.Build;
@@ -30,6 +31,11 @@ public class ControlService extends AccessibilityService {
     private long downAt;
     private final List<double[]> trail = new ArrayList<>();
     private double scrollX, scrollY;
+
+    // a live touch (Android 8+): one stroke that is continued as the finger moves
+    private GestureDescription.StrokeDescription stroke;
+    private float atX, atY;
+    private boolean busy, lifting, pressAgain, liftAgain;
     private boolean scrollQueued;
     private final Set<String> mods = new HashSet<>();
 
@@ -48,7 +54,10 @@ public class ControlService extends AccessibilityService {
     }
 
     void release() {
-        main.post(new Runnable() { public void run() { down = rightDown = false; trail.clear(); mods.clear(); scrollX = scrollY = 0; } });
+        main.post(new Runnable() { public void run() {
+            down = rightDown = pressAgain = liftAgain = false; trail.clear(); mods.clear(); scrollX = scrollY = 0;
+            if (stroke != null) { lifting = true; pump(); }
+        } });
     }
 
     private DisplayMetrics screen() {
@@ -61,18 +70,22 @@ public class ControlService extends AccessibilityService {
 
     private void apply(JSONObject m) throws Exception {
         String t = m.getString("t");
-        if (t.equals("move")) { x = clamp(m.getDouble("x")); y = clamp(m.getDouble("y")); track(); }
+        if (t.equals("move")) { x = clamp(m.getDouble("x")); y = clamp(m.getDouble("y")); track(); pump(); }
         else if (t.equals("rel")) {
             DisplayMetrics s = screen();
             x = clamp(x + m.getDouble("dx"));
             y = clamp(y + m.getDouble("dy") * s.widthPixels / s.heightPixels); // the viewer measures both ways in widths
-            track();
+            track(); pump();
         } else if (t.equals("down")) {
             if (m.optString("b").equals("right")) rightDown = true;
-            else if (!m.optString("b").equals("middle")) { down = true; downAt = SystemClock.uptimeMillis(); trail.clear(); track(); }
+            else if (!m.optString("b").equals("middle")) {
+                if (Build.VERSION.SDK_INT >= 26) touchDown();
+                else { down = true; downAt = SystemClock.uptimeMillis(); trail.clear(); track(); }
+            }
         } else if (t.equals("up")) {
             if (m.optString("b").equals("right")) { if (rightDown) press(700); rightDown = false; }
             else if (m.optString("b").equals("middle")) performGlobalAction(GLOBAL_ACTION_RECENTS);
+            else if (Build.VERSION.SDK_INT >= 26) touchUp();
             else if (down) { down = false; finishDrag(); }
         } else if (t.equals("scroll")) {
             scrollX += m.optDouble("dx", 0); scrollY += m.optDouble("dy", 0);
@@ -82,6 +95,64 @@ public class ControlService extends AccessibilityService {
         } else if (t.equals("text")) type(m.getString("v"));
         else if (t.equals("keydown")) key(m.getString("k"));
         else if (t.equals("keyup")) mods.remove(m.getString("k"));
+    }
+
+    private float nowX() { return px(x, screen().widthPixels); }
+    private float nowY() { return px(y, screen().heightPixels); }
+
+    private void touchDown() {
+        if (stroke != null) { if (lifting) { pressAgain = true; liftAgain = false; } return; }
+        atX = nowX(); atY = nowY();
+        lifting = false;
+        Path p = new Path();
+        p.moveTo(atX, atY);
+        stroke = new GestureDescription.StrokeDescription(p, 0, 1, true);
+        send();
+    }
+
+    private void touchUp() {
+        if (pressAgain) { liftAgain = true; return; } // a second tap arrived before the first one finished
+        if (stroke == null) return;
+        lifting = true;
+        pump();
+    }
+
+    /** move the held finger to where the pointer is now, or lift it */
+    private void pump() {
+        if (Build.VERSION.SDK_INT < 26 || stroke == null || busy) return;
+        float toX = nowX(), toY = nowY();
+        boolean moved = toX != atX || toY != atY;
+        if (!moved && !lifting) return; // the finger stays down until something changes, so long presses work
+        Path p = new Path();
+        p.moveTo(atX, atY);
+        if (moved) p.lineTo(toX, toY);
+        stroke = stroke.continueStroke(p, 0, moved ? 12 : 1, !lifting);
+        atX = toX; atY = toY;
+        send();
+    }
+
+    private void send() {
+        final GestureDescription.StrokeDescription sent = stroke;
+        busy = true;
+        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(sent).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                if (stroke != sent) return;
+                busy = false;
+                if (sent.willContinue()) pump();
+                else finished();
+            }
+            @Override public void onCancelled(GestureDescription g) { if (stroke == sent) finished(); } // e.g. the owner touched the screen
+        }, main);
+        if (!ok) finished();
+    }
+
+    private void finished() {
+        stroke = null;
+        busy = lifting = false;
+        if (!pressAgain) return;
+        pressAgain = false;
+        touchDown();
+        if (liftAgain) { liftAgain = false; touchUp(); }
     }
 
     private void track() {

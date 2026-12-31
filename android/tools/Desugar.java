@@ -24,6 +24,7 @@ public class Desugar implements Opcodes {
                 classes.put(c.name, c);
             }
         }
+        usePhoneAudio(classes.get("org/webrtc/audio/WebRtcAudioRecord"));
         int total = 0;
         for (ClassNode c : classes.values()) {
             int n = 0;
@@ -48,6 +49,23 @@ public class Desugar implements Opcodes {
             write(c.name, w.toByteArray());
         }
         System.out.println("rewrote " + total + " lambdas");
+    }
+
+    /** WebRTC only knows how to record the microphone; give it the phone's playback instead (see PhoneAudio) */
+    static void usePhoneAudio(ClassNode recorder) {
+        int replaced = 0;
+        for (MethodNode m : recorder.methods) {
+            if (!m.name.equals("createAudioRecordOnMOrHigher") && !m.name.equals("createAudioRecordOnLowerThanM")) continue;
+            if (!m.desc.equals("(IIIII)Landroid/media/AudioRecord;")) throw new IllegalStateException(m.desc);
+            m.instructions.clear(); m.tryCatchBlocks.clear(); m.localVariables = null;
+            for (int slot = 1; slot <= 4; slot++) m.instructions.add(new VarInsnNode(ILOAD, slot)); // all but the audio source
+            m.instructions.add(new MethodInsnNode(INVOKESTATIC, "app/mirrorlink/PhoneAudio", "create", "(IIII)Landroid/media/AudioRecord;", false));
+            m.instructions.add(new InsnNode(ARETURN));
+            m.maxStack = 4;
+            replaced++;
+        }
+        // fail the build rather than ship an app that could open the microphone
+        if (replaced != 2) throw new IllegalStateException("audio recorder has changed");
     }
 
     static void write(String name, byte[] data) throws IOException {

@@ -298,7 +298,7 @@ setControl(false);
 /* ---- a shared phone: its Back, Home and Recent apps buttons, which work with swipe navigation too ---- */
 let phoneSeen = false;
 function phoneButtons(d) {
-  if (d.phone) $('sound').classList.add('hidden'); // a phone sends no sound
+  if (d.phone && !d.audio) $('sound').classList.add('hidden'); // this phone is not sending sound
   $('nav').classList.toggle('hidden', !(d.phone && d.control));
   // a phone is touched directly, so the mouse pad starts closed and does not cover the picture
   if (d.phone && d.control && !phoneSeen) { phoneSeen = true; showWin('padWin', false); }
@@ -646,8 +646,8 @@ $('full').onclick = async () => {
   const el = document.documentElement;
   if (document.fullscreenElement) return document.exitFullscreen();
   if ($('app').classList.contains('immersive')) return immersive(false);
-  if (el.requestFullscreen) { await el.requestFullscreen().catch(() => {}); screen.orientation?.lock?.('landscape').catch(() => {}); }
-  else immersive(true); // iPhone: keeps touch control working
+  if (el.requestFullscreen && document.fullscreenEnabled) { await el.requestFullscreen().catch(() => {}); screen.orientation?.lock?.('landscape').catch(() => {}); }
+  else immersive(true); // iPhone and the Android app: keeps touch control working
 };
 addEventListener('resize', () => { z = 1; tx = ty = 0; apply(); drawCursor(); if (document.activeElement !== kb) { layout(); sync(); } });
 const awake = () => navigator.wakeLock?.request('screen').catch(() => {});

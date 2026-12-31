@@ -20,6 +20,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.webrtc.*;
+import org.webrtc.audio.JavaAudioDeviceModule;
 
 /** WebRTC: one shared screen capture, one connection per viewer. */
 final class RtcPeer implements Host.Peer {
@@ -33,20 +34,29 @@ final class RtcPeer implements Host.Peer {
         private final SurfaceTextureHelper helper;
         private final VideoSource source;
         final VideoTrack track;
+        private AudioSource soundSource;
+        AudioTrack sound; // null when the phone's sound is not shared
         private final Handler main = new Handler(Looper.getMainLooper());
         private Surface surface;
         private int width, height;
         volatile List<PeerConnection.IceServer> ice = new ArrayList<>();
         private boolean closed;
 
-        Screen(Context c, Intent permission, final Runnable ended) {
+        Screen(Context c, Intent permission, boolean withSound, final Runnable ended) {
             context = c.getApplicationContext();
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions());
             egl = EglBase.create();
+            // tuned for music and video, not for a voice call
+            JavaAudioDeviceModule audio = JavaAudioDeviceModule.builder(context)
+                    .setSampleRate(48000).setUseStereoInput(true)
+                    .setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false)
+                    .createAudioDeviceModule();
             factory = PeerConnectionFactory.builder()
+                    .setAudioDeviceModule(audio)
                     .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                     .createPeerConnectionFactory();
+            audio.release(); // the factory keeps its own hold on it
             capturer = new ScreenCapturerAndroid(permission, new MediaProjection.Callback() {
                 @Override public void onStop() { main.post(ended); }
             });
@@ -55,8 +65,16 @@ final class RtcPeer implements Host.Peer {
             capturer.initialize(helper, context, source.getCapturerObserver());
             int[] size = size();
             width = size[0]; height = size[1];
-            capturer.startCapture(width, height, 30);
+            capturer.startCapture(width, height, 60);
             track = factory.createVideoTrack("screen", source);
+            if (withSound) {
+                PhoneAudio.projection = capturer.getMediaProjection();
+                MediaConstraints raw = new MediaConstraints();
+                for (String k : new String[] { "googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter" })
+                    raw.mandatory.add(new MediaConstraints.KeyValuePair(k, "false"));
+                soundSource = factory.createAudioSource(raw);
+                sound = factory.createAudioTrack("sound", soundSource);
+            }
         }
 
         /** the real screen, scaled so its long side is at most 1600, in steps of 16 for the video encoder */
@@ -114,6 +132,8 @@ final class RtcPeer implements Host.Peer {
             capturer.dispose();
             track.dispose();
             source.dispose();
+            PhoneAudio.projection = null;
+            if (sound != null) { sound.dispose(); soundSource.dispose(); }
             helper.dispose();
             factory.dispose();
             egl.release();
@@ -142,7 +162,7 @@ final class RtcPeer implements Host.Peer {
     private final Host.PeerEvents events;
     private PeerConnection pc;
     private RtpSender sender;
-    private DataChannel channel;
+    private DataChannel channel, moves;
     private final List<IceCandidate> early = new ArrayList<>();
     private boolean answered, closed;
     private String quality = "auto";
@@ -185,6 +205,9 @@ final class RtcPeer implements Host.Peer {
         });
         sender = pc.addTransceiver(screen.track, new RtpTransceiver.RtpTransceiverInit(
                 RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, Collections.singletonList("ml"))).getSender();
+        if (screen.sound != null)
+            pc.addTransceiver(screen.sound, new RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, Collections.singletonList("ml-sound"))); // on its own, so the picture never waits for it
         channel = pc.createDataChannel("ctl", new DataChannel.Init());
         channel.registerObserver(new DataChannel.Observer() {
             public void onBufferedAmountChange(long n) { }
@@ -195,11 +218,26 @@ final class RtcPeer implements Host.Peer {
                 events.message(new String(data, Charset.forName("UTF-8")));
             }
         });
+        // pointer movement: only the newest position matters, so lost ones are not sent again
+        DataChannel.Init fast = new DataChannel.Init();
+        fast.ordered = false;
+        fast.maxRetransmits = 0;
+        moves = pc.createDataChannel("mv", fast);
+        moves.registerObserver(new DataChannel.Observer() {
+            public void onBufferedAmountChange(long n) { }
+            public void onStateChange() { }
+            public void onMessage(DataChannel.Buffer b) {
+                byte[] data = new byte[b.data.remaining()];
+                b.data.get(data);
+                events.message(new String(data, Charset.forName("UTF-8")));
+            }
+        });
         final PeerConnection current = pc;
         pc.createOffer(new Sdp() {
             @Override public void onCreateSuccess(SessionDescription d) {
-                current.setLocalDescription(new Sdp(), d);
-                events.sdp(d.description);
+                String stereo = d.description.replace("useinbandfec=1", "useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000");
+                current.setLocalDescription(new Sdp(), new SessionDescription(d.type, stereo));
+                events.sdp(stereo);
             }
         }, new MediaConstraints());
     }
@@ -242,9 +280,11 @@ final class RtcPeer implements Host.Peer {
         RtpParameters p = sender.getParameters();
         if (p.encodings.isEmpty()) return;
         RtpParameters.Encoding e = p.encodings.get(0);
-        int bitrate = 6000000, fps = 30;
-        double scale = 1;
-        if (quality.equals("ultra")) bitrate = 12000000;
+        int bitrate = 6000000, fps = 60;
+        double scale = 1.25; // about 720p: quick to encode, so touches show sooner
+        p.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
+        if (quality.equals("ultra")) { bitrate = 12000000; scale = 1; p.degradationPreference = RtpParameters.DegradationPreference.BALANCED; }
+        else if (quality.equals("hd")) { bitrate = 8000000; scale = 1; fps = 30; }
         else if (quality.equals("smooth")) { bitrate = 4000000; scale = 1.5; }
         else if (quality.equals("saver")) { bitrate = 900000; scale = 2; fps = 20; }
         e.maxBitrateBps = bitrate;
@@ -264,6 +304,9 @@ final class RtcPeer implements Host.Peer {
             channel.unregisterObserver();
             channel.close();
             channel.dispose();
+            moves.unregisterObserver();
+            moves.close();
+            moves.dispose();
             pc.dispose();
         } });
     }
