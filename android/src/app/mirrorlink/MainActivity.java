@@ -128,16 +128,7 @@ public class MainActivity extends Activity {
         allow.setText("Let others control this phone");
         allow.setTextColor(TEXT);
         allow.setTextSize(16);
-        allow.setEnabled(hasControl()); // the standard edition has nothing to switch on
-        allow.setChecked(hasControl() && ShareService.controlAllowed(this));
-        allow.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton v, boolean on) {
-                if (!v.isEnabled()) return;
-                prefs().edit().putBoolean("allowControl", on).apply();
-                if (ShareService.instance != null) ShareService.instance.controlSwitched();
-                render();
-            }
-        });
+        allow.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { allowTapped(allow.isChecked()); } });
         c.addView(allow);
         controlNote = label("", 14, MUTE, false);
         c.addView(controlNote, spaced());
@@ -193,6 +184,25 @@ public class MainActivity extends Activity {
         Uri u = Uri.parse(s);
         if (u.getHost() == null || !("https".equals(u.getScheme()) || "http".equals(u.getScheme()))) return null;
         return u.getScheme() + "://" + u.getEncodedAuthority();
+    }
+
+    // the switch always answers a tap: it either changes control or says what is missing
+    private void allowTapped(boolean on) {
+        if (!hasControl()) {
+            allow.setChecked(false);
+            new AlertDialog.Builder(this).setTitle("This app can only be watched")
+                    .setMessage("You have the standard app. Android does not let it tap or type, so this switch cannot turn on.\n\n"
+                            + "Control needs the control edition of MirrorLink, installed from a computer with a USB cable. Your website's phone page has the steps.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        prefs().edit().putBoolean("allowControl", on).apply();
+        if (ShareService.instance != null) ShareService.instance.controlSwitched();
+        if (on && ControlService.instance == null) {
+            Toast.makeText(this, "Now turn on MirrorLink control here", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
+        render();
     }
 
     /** the control edition declares the accessibility service; the standard one does not */
@@ -275,6 +285,8 @@ public class MainActivity extends Activity {
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);
+        // on only when control would really work
+        allow.setChecked(hasControl() && ShareService.controlAllowed(this) && ControlService.instance != null);
         if (!hasControl()) controlNote.setText("This is the standard app: devices you allow can only watch. Control needs the control edition, installed from a computer (see your website's phone page).");
         else if (!ShareService.controlAllowed(this)) controlNote.setText("Off. Devices you allow can only watch.");
         else controlNote.setText(ControlService.instance != null
