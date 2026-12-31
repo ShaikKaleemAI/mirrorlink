@@ -41,9 +41,11 @@ final class RtcPeer implements Host.Peer {
         private int width, height;
         volatile List<PeerConnection.IceServer> ice = new ArrayList<>();
         private boolean closed;
+        private final boolean fast;
 
         Screen(Context c, Intent permission, boolean withSound, final Runnable ended) {
             context = c.getApplicationContext();
+            fast = context.getSharedPreferences("mirrorlink", Context.MODE_PRIVATE).getBoolean("fast", true);
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions());
             egl = EglBase.create();
             // tuned for music and video, not for a voice call
@@ -235,7 +237,7 @@ final class RtcPeer implements Host.Peer {
         final PeerConnection current = pc;
         pc.createOffer(new Sdp() {
             @Override public void onCreateSuccess(SessionDescription d) {
-                String stereo = d.description.replace("useinbandfec=1", "useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000");
+                String stereo = (screen.fast ? Video.preferH264(d.description) : d.description).replace("useinbandfec=1", "useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000");
                 current.setLocalDescription(new Sdp(), new SessionDescription(d.type, stereo));
                 events.sdp(stereo);
             }
@@ -280,12 +282,12 @@ final class RtcPeer implements Host.Peer {
         RtpParameters p = sender.getParameters();
         if (p.encodings.isEmpty()) return;
         RtpParameters.Encoding e = p.encodings.get(0);
-        int bitrate = 6000000, fps = 60;
+        int bitrate = 4000000, fps = 30; // steady is better than sharp: less to compress and send
         double scale = 1.25; // about 720p: quick to encode, so touches show sooner
         p.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
         if (quality.equals("ultra")) { bitrate = 12000000; scale = 1; p.degradationPreference = RtpParameters.DegradationPreference.BALANCED; }
         else if (quality.equals("hd")) { bitrate = 8000000; scale = 1; fps = 30; }
-        else if (quality.equals("smooth")) { bitrate = 4000000; scale = 1.5; }
+        else if (quality.equals("smooth")) { bitrate = 3000000; scale = 2; fps = 60; }
         else if (quality.equals("saver")) { bitrate = 900000; scale = 2; fps = 20; }
         e.maxBitrateBps = bitrate;
         e.maxFramerate = fps;

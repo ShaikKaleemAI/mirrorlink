@@ -43,10 +43,13 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #dockR #pad{padding:6px}#dockTools{display:flex;gap:6px;margin:0 6px 6px}#dockTools button{flex:1;padding:3px;font-size:12px}
 .win.docked{display:none!important}
 #tools button{flex:1}
-#nav{position:relative;z-index:5;display:flex;gap:6px;padding:5px 6px;background:var(--bg);flex:none;touch-action:manipulation}
-#nav button{flex:1;min-width:0;padding:7px 2px;font-size:17px;line-height:1.1}#nav span{display:block;font-size:10px;color:var(--mute)}
+.phonebar{position:relative;z-index:5;display:flex;gap:6px;padding:5px 6px;background:var(--bg);flex:none;touch-action:manipulation}
+.phonebar button{flex:1;min-width:0;padding:7px 2px;font-size:13px;line-height:1.1}
+#nav button{font-size:17px}#nav span{display:block;font-size:10px;color:var(--mute)}
+#shade{padding-top:max(5px,env(safe-area-inset-top))}
+#hint{position:absolute;left:8px;right:8px;top:44px;background:#000d;padding:8px 12px;border-radius:14px;font-size:13px;text-align:center;pointer-events:none}
 .full #nav{padding-bottom:max(5px,env(safe-area-inset-bottom))}
-@media (orientation:landscape) and (max-height:500px){#nav{padding:2px 6px}#nav button{padding:3px 2px;font-size:14px}#nav span{display:inline;margin-left:5px}}
+@media (orientation:landscape) and (max-height:500px){.phonebar{padding:2px 6px}.phonebar button{padding:3px 2px}#nav button{font-size:14px}#nav span{display:inline;margin-left:5px}}
 .desktop #cursor{display:none}
 #cursor{position:absolute;left:0;top:0;width:14px;height:20px;pointer-events:none;will-change:transform;transform-origin:0 0;z-index:1}
 #mouseSet{position:fixed;inset:0;background:#0007;display:grid;align-items:end;justify-items:center;z-index:7}
@@ -65,13 +68,16 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 </style></head><body>
 <div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="go" class="primary hidden" style="padding:14px 40px;font-size:17px">Connect</button><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Connect to another screen</a></div>
 <div id="app" class="hidden">
+  <div id="shade" class="phonebar hidden" aria-label="Notification panel">
+    <button data-nav="notifications">▼ Show notifications</button><button data-nav="hide">▲ Hide notifications</button>
+  </div>
   <div id="main">
   <div id="dockL" class="hidden"></div>
-  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
+  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="hint" class="hidden"></div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
   <div id="dockR" class="hidden"><div id="dockTools"><button id="dockSet">⚙ Settings</button><button id="float">⧉ Float</button></div></div>
   </div>
-  <div id="nav" class="hidden" aria-label="Phone buttons">
-    <button data-nav="back">◀<span>Back</span></button><button data-nav="home">●<span>Home</span></button><button data-nav="recents">■<span>Recent apps</span></button><button data-nav="notifications">▼<span>Notifications</span></button>
+  <div id="nav" class="phonebar hidden" aria-label="Phone buttons">
+    <button data-nav="recents">≡<span>Menu</span></button><button data-nav="home">●<span>Home</span></button><button data-nav="back">◀<span>Back</span></button>
   </div>
   <div class="win" id="padWin">
     <div class="head"><span>🖱 Mouse</span><button data-act="set" aria-label="Mouse settings">⚙</button><button data-act="see" aria-label="See through">◐</button><button data-act="fold" aria-label="Fold">—</button><button data-act="close" aria-label="Close">✕</button></div>
@@ -291,23 +297,33 @@ function setControl(on) {
   document.querySelectorAll('.ctl').forEach(b => (b.disabled = !on));
   $('pad').classList.toggle('unlocked', on);
   $('cursor').classList.toggle('hidden', !on);
-  if (!on) { $('kbWin').classList.add('hidden'); $('nav').classList.add('hidden'); kb.blur(); locked = false; $('hold').classList.remove('on'); }
+  if (!on) { $('kbWin').classList.add('hidden'); kb.blur(); locked = false; $('hold').classList.remove('on'); }
 }
 setControl(false);
 
 /* ---- a shared phone: its Back, Home and Recent apps buttons, which work with swipe navigation too ---- */
-let phoneSeen = false;
+let phoneSeen = false, phoneState = null, hintT;
 function phoneButtons(d) {
+  phoneState = d;
   if (d.phone && !d.audio) $('sound').classList.add('hidden'); // this phone is not sending sound
-  $('nav').classList.toggle('hidden', !(d.phone && d.control));
+  $('nav').classList.toggle('hidden', !d.phone); $('shade').classList.toggle('hidden', !d.phone);
   // a phone is touched directly, so the mouse pad starts closed and does not cover the picture
-  if (d.phone && d.control && !phoneSeen) { phoneSeen = true; showWin('padWin', false); }
+  if (d.phone && !phoneSeen) { phoneSeen = true; showWin('padWin', false); }
   drawCursor();
+}
+// the buttons show even when they cannot work yet, so it is clear what is missing
+function hint(text) {
+  $('hint').textContent = text; $('hint').classList.remove('hidden'); clearTimeout(hintT);
+  hintT = setTimeout(() => $('hint').classList.add('hidden'), 6000);
 }
 // these keys are what the app already treats as Back, Home and Recent apps
 const NAV = { back: ['esc'], home: ['cmd'], recents: ['alt', 'tab'] };
-document.querySelectorAll('#nav button').forEach(b => (b.onclick = () => {
+document.querySelectorAll('.phonebar button').forEach(b => (b.onclick = () => {
   buzz(10);
+  if (!control) {
+    if (phoneState?.helper) { send({ t: 'ask' }); return hint('Tap Allow on the phone to start control.'); }
+    return hint('To control the phone, install the control edition of the app and turn on MirrorLink control.');
+  }
   const keys = NAV[b.dataset.nav];
   if (!keys) return send({ t: 'nav', a: b.dataset.nav });
   keys.forEach(k => send({ t: 'keydown', k }));

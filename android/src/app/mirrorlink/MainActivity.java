@@ -86,6 +86,14 @@ public class MainActivity extends Activity {
             setup.addView(sound);
             setup.addView(label("Android calls this permission \"record audio\". MirrorLink uses it only for what the phone is playing, never the microphone.", 12, MUTE, false));
         } else setup.addView(label("Sharing the phone's sound needs Android 10 or newer.", 12, MUTE, false));
+        CheckBox fast = new CheckBox(this);
+        fast.setText("Fast video (turn off if viewers see a black screen)");
+        fast.setTextColor(TEXT);
+        fast.setChecked(prefs().getBoolean("fast", true));
+        fast.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean on) { prefs().edit().putBoolean("fast", on).apply(); }
+        });
+        setup.addView(fast);
         start = button("Share my screen", ACCENT);
         start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
         setup.addView(start, spaced());

@@ -92,6 +92,8 @@ public class ControlService extends AccessibilityService {
             if (!scrollQueued) { scrollQueued = true; main.postDelayed(new Runnable() { public void run() { swipe(); } }, 90); }
         } else if (t.equals("nav")) {
             if (m.getString("a").equals("notifications")) performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            else if (m.getString("a").equals("hide")) // 15 is "dismiss notification shade" (Android 12); before that, Back closes it
+                performGlobalAction(Build.VERSION.SDK_INT >= 31 ? 15 : GLOBAL_ACTION_BACK);
         } else if (t.equals("text")) type(m.getString("v"));
         else if (t.equals("keydown")) key(m.getString("k"));
         else if (t.equals("keyup")) mods.remove(m.getString("k"));

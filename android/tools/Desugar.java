@@ -25,6 +25,7 @@ public class Desugar implements Opcodes {
             }
         }
         usePhoneAudio(classes.get("org/webrtc/audio/WebRtcAudioRecord"));
+        useVideoChip(classes.get("org/webrtc/HardwareVideoEncoderFactory"));
         int total = 0;
         for (ClassNode c : classes.values()) {
             int n = 0;
@@ -66,6 +67,22 @@ public class Desugar implements Opcodes {
         }
         // fail the build rather than ship an app that could open the microphone
         if (replaced != 2) throw new IllegalStateException("audio recorder has changed");
+    }
+
+    /** accept any phone's video chip (see Video.hardware), not only the few names the library knows */
+    static void useVideoChip(ClassNode factory) {
+        int replaced = 0;
+        for (MethodNode m : factory.methods) {
+            if (!m.name.equals("isHardwareSupportedInCurrentSdkVp8") && !m.name.equals("isHardwareSupportedInCurrentSdkH264")) continue;
+            if (!m.desc.equals("(Landroid/media/MediaCodecInfo;)Z")) throw new IllegalStateException(m.desc);
+            m.instructions.clear(); m.tryCatchBlocks.clear(); m.localVariables = null;
+            m.instructions.add(new VarInsnNode(ALOAD, 1));
+            m.instructions.add(new MethodInsnNode(INVOKESTATIC, "app/mirrorlink/Video", "hardware", "(Landroid/media/MediaCodecInfo;)Z", false));
+            m.instructions.add(new InsnNode(IRETURN));
+            m.maxStack = 1;
+            replaced++;
+        }
+        if (replaced != 2) throw new IllegalStateException("video encoder list has changed");
     }
 
     static void write(String name, byte[] data) throws IOException {
