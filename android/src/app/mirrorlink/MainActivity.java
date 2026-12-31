@@ -132,7 +132,6 @@ public class MainActivity extends Activity {
         address.setSingleLine(true);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setText(prefs().getString("site", ""));
-        setup.addView(address);
         if (address.getText().length() == 0) address.setText(getString(R.string.site));
         place.addView(address);
 

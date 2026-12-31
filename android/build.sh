@@ -29,6 +29,9 @@ javac -nowarn -source 8 -target 8 -encoding UTF-8 -bootclasspath "$JAR" -classpa
   -d "$OUT/classes" src/app/mirrorlink/*.java "$OUT/gen/app/mirrorlink/R.java"
 javac -cp "$ASM" -d "$OUT/tool" tools/Desugar.java
 java -cp "$OUT/tool:$ASM" Desugar "$OUT/rtc" "$RTC/libwebrtc.jar"
+# open the app's screen on this computer first: a build that would close on opening is not produced
+javac -cp "$ASM" -d "$OUT/tool" tools/LaunchTest.java
+java -cp "$OUT/tool:$ASM" LaunchTest "$JAR" "$OUT/classes"
 dalvik-exchange --dex --min-sdk-version=24 --output="$OUT/apk/classes.dex" "$OUT/classes" "$OUT/rtc" "$ZXING"
 unzip -q "$RTC/libjingle_peerconnection.so.jar" 'lib/arm64-v8a/*' 'lib/armeabi-v7a/*' -d "$OUT/apk"
 if [ ! -f "$KEY" ]; then
