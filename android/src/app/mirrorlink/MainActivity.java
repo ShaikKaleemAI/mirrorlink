@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.view.WindowManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -268,6 +269,7 @@ public class MainActivity extends Activity {
             saved.setVisibility(View.GONE);
             savedShown = peersShown = null;
             drawn = "";
+            brightness(false);
             if (dialog != null) dialog.dismiss();
             dialogFor = "";
             return;
@@ -278,6 +280,7 @@ public class MainActivity extends Activity {
         qr.setVisibility(v.link.isEmpty() ? View.GONE : View.VISIBLE);
         code.setText(v.shortCode);
         if (!v.link.equals(drawn) && !v.link.isEmpty()) qr.setImageBitmap(picture(drawn = v.link));
+        brightness(!v.link.isEmpty() && v.peers.isEmpty()); // a bright screen is much easier for a camera to read
 
         StringBuilder key = new StringBuilder();
         for (String[] p : v.peers) key.append(p[0]).append(p[1]).append(p[2]);
@@ -320,7 +323,7 @@ public class MainActivity extends Activity {
             b.setNegativeButton("Deny", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answerControl(r.id, false); } });
         } else {
             b.setTitle(r.name + " wants to connect");
-            b.setMessage("Check that the other device shows " + r.code + ".");
+            b.setMessage("Check that the other device shows " + r.code + ".\n\nAllow only your own devices or people you know. Never a caller or a stranger.");
             b.setView(always);
             b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, true, always.isChecked()); } });
             b.setNeutralButton("View only", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, false, always.isChecked()); } });
@@ -329,10 +332,18 @@ public class MainActivity extends Activity {
         dialog = b.show();
     }
 
+    private void brightness(boolean full) {
+        WindowManager.LayoutParams p = getWindow().getAttributes();
+        float want = full ? 1f : -1f; // -1 is the phone's own setting
+        if (p.screenBrightness == want) return;
+        p.screenBrightness = want;
+        getWindow().setAttributes(p);
+    }
+
     private Bitmap picture(String text) {
         try {
             Map<EncodeHintType, Object> hints = new HashMap<>();
-            hints.put(EncodeHintType.MARGIN, 2);
+            hints.put(EncodeHintType.MARGIN, 4); // the white border cameras need to find the code
             int n = 600;
             BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, n, n, hints);
             int[] px = new int[n * n];

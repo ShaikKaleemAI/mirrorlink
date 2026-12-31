@@ -24,6 +24,7 @@ video{width:100%;height:100%;object-fit:cover}
   </form>
   <button id="show">Show my QR (share my screen)</button>
   <p id="cant" class="mute"></p>
+  <p class="mute" style="font-size:12px">MirrorLink shares a screen between your own devices. Never give your code or QR to a caller or a stranger, and never install anything because someone asked you to. <a href="https://github.com/ShaikKaleemAI/mirrorlink" style="color:var(--acc)" rel="noopener">Source code and contact</a></p>
 </main>
 <script src="/jsqr.js"></script>
 <script src="/secure.js"></script>
@@ -36,12 +37,19 @@ async function start() {
   if (stream) return;
   $('start').classList.add('hidden');
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     cam.srcObject = stream; await cam.play().catch(() => {});
-    $('note').textContent = 'Point the camera at the QR code.'; scan();
+    const track = stream.getVideoTracks()[0];
+    track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    // a laptop's camera faces you: mirror the preview so moving the phone left moves it left
+    const front = track.getSettings().facingMode !== 'environment';
+    cam.style.transform = front ? 'scaleX(-1)' : '';
+    $('note').textContent = front ? 'Hold the QR 15 to 30 cm from the camera, inside the square. Turn the phone brightness up and tilt it to avoid glare.'
+      : 'Point the camera at the QR code.';
+    scan();
   } catch {
     stop(); $('start').classList.remove('hidden');
-    $('note').textContent = 'Camera is blocked or unavailable. Allow it, or scan the QR with your phone\'s camera app.';
+    $('note').textContent = 'Camera is blocked or unavailable. Allow it, or type the code below.';
   }
 }
 // only ever follow our own viewer links
@@ -90,19 +98,32 @@ $('enter').onsubmit = async e => {
     try { const { link } = await unseal(key, 'c', m.box); follow(`${location.origin}/view#${link}`); } catch { say('That code did not work.'); }
   };
 };
-function scan() {
-  if (!stream) return;
+const detector = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+let frame = 0;
+// read the camera at full sharpness: a small QR held a little far away is lost when the picture is shrunk
+function look() {
+  const W = cam.videoWidth, H = cam.videoHeight, pass = frame++ % 3;
+  // in turn: the whole picture, the middle at full size, and the middle enlarged
+  const part = [1, 0.75, 0.5][pass], sw = W * part, sh = H * part;
+  const k = pass === 2 ? Math.min(2, 1100 / sw) : Math.min(1, 1600 / sw);
+  canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+  ctx.drawImage(cam, (W - sw) / 2, (H - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+  return jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' })?.data;
+}
+async function scan() {
+  const mine = stream;
+  if (!mine) return;
   if (cam.videoWidth) {
-    const k = Math.min(1, 800 / cam.videoWidth);
-    canvas.width = cam.videoWidth * k; canvas.height = cam.videoHeight * k;
-    ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
-    const found = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
-    if (found?.data) {
-      if (follow(found.data)) return;
+    let text;
+    try { text = (await detector?.detect(cam))?.[0]?.rawValue; } catch {}
+    if (mine !== stream) return;
+    text ||= look();
+    if (text) {
+      if (follow(text)) return;
       $('note').textContent = 'That is not a MirrorLink code from this website.';
     }
   }
-  timer = setTimeout(scan, 150);
+  clearTimeout(timer); timer = setTimeout(scan, 60);
 }
 $('start').onclick = start;
 function myLaptops() {
@@ -140,6 +161,9 @@ const given = /^#code=([A-Za-z0-9]{8})$/.exec(location.hash);
 if (given) {
   history.replaceState(null, '', '/');
   $('short').value = showCode(cleanCode(given[1])); $('start').classList.remove('hidden'); $('enter').requestSubmit();
-} else if (desktop) { $('start').classList.remove('hidden'); $('note').textContent = 'Type the code shown on the other screen, or use your camera or a photo.'; }
-else start();
+} else if (desktop) {
+  $('start').classList.remove('hidden'); $('note').textContent = 'Type the code shown on the other screen, or use your camera or a photo.';
+  // once the camera has been allowed, start scanning straight away
+  navigator.permissions?.query({ name: 'camera' }).then(p => p.state === 'granted' && start()).catch(() => {});
+} else start();
 </script></body></html>

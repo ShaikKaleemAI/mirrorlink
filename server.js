@@ -65,6 +65,11 @@ function stampApk(apk, text) {
 
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
+  // proves to Google Search Console that this site is yours: set GOOGLE_VERIFY to the file name it gives you
+  if (/^google[0-9a-z]+\.html$/.test(env.GOOGLE_VERIFY || '') && url === '/' + env.GOOGLE_VERIFY) {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end('google-site-verification: ' + env.GOOGLE_VERIFY);
+  }
   if (url === '/config') {
     const body = JSON.stringify({ ice: await iceServers(), turn, max: MAX_VIEWERS });
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
