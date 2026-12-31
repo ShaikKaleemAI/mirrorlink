@@ -289,7 +289,7 @@ function drawCursor() {
 let locked = false;
 function explain(d) {
   const device = d.phone ? 'phone' : 'laptop';
-  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? (d.installed ? 'Control is off. On the phone, turn on MirrorLink control in Accessibility settings.' : 'This phone has the standard app: watching only. Control needs the control edition.') : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
+  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? (d.installed ? 'Control is off. On the phone, turn on “Let others control this phone” in the app, and MirrorLink control in Accessibility settings.' : 'This phone has the standard app: watching only. Control needs the control edition.') : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
     : !d.screen ? 'Control needs "Entire screen". Share again on the laptop.' : `Control is off. Ask, then click Allow on the ${device}.`;
   $('ask').classList.toggle('hidden', held || !d.helper || !d.screen);
   $('ask').textContent = 'Ask for control';
@@ -324,7 +324,7 @@ document.querySelectorAll('.phonebar button').forEach(b => (b.onclick = () => {
   buzz(10);
   if (!control) {
     if (phoneState?.helper) { send({ t: 'ask' }); return hint('Tap Allow on the phone to start control.'); }
-    return hint(phoneState?.installed ? 'One step left on the phone: Settings, Accessibility, MirrorLink control, turn it on.'
+    return hint(phoneState?.installed ? 'Control is off on the phone. Turn on “Let others control this phone” in the app, and MirrorLink control in Accessibility.'
       : 'This phone has the standard app, which can only be watched. Control needs the control edition, installed with a USB cable.');
   }
   const keys = NAV[b.dataset.nav];

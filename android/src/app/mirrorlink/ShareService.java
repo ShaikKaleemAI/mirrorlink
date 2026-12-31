@@ -137,6 +137,13 @@ public class ShareService extends Service implements Host.Device {
         super.onDestroy();
     }
 
+    /** the switch was changed: stop any held touch and tell every viewer at once */
+    void controlSwitched() {
+        if (host == null) return;
+        if (!controlAllowed(this)) releaseInput();
+        host.controlChanged();
+    }
+
     /* ---- notifications ---- */
     private NotificationManager manager() { return (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE); }
 
@@ -204,7 +211,9 @@ public class ShareService extends Service implements Host.Device {
 
     /* ---- what Host asks of the phone ---- */
     public Host.Peer newPeer(Host.PeerEvents events) { return new RtcPeer(screen, events); }
-    public boolean canControl() { return ControlService.instance != null; }
+    public boolean canControl() { return ControlService.instance != null && controlAllowed(this); }
+    /** the owner's own switch in the app */
+    static boolean controlAllowed(Context c) { return c.getSharedPreferences("mirrorlink", MODE_PRIVATE).getBoolean("allowControl", true); }
     public boolean sound() { return screen != null && screen.sound != null; }
     public void input(JSONObject m) { ControlService c = ControlService.instance; if (c != null) c.input(m); }
     public void releaseInput() { ControlService c = ControlService.instance; if (c != null) c.release(); }

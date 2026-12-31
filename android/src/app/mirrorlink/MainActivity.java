@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private EditText typed;
     private ImageView qr;
     private TextView code, status, controlNote;
+    private Switch allow;
     private String drawn = "", savedShown = null, peersShown = null;
     private AlertDialog dialog;
     private String dialogFor = "";
@@ -123,8 +124,23 @@ public class MainActivity extends Activity {
         live.addView(peers, spaced());
 
         LinearLayout c = card(root);
-        controlNote = label("", 14, TEXT, false);
-        c.addView(controlNote);
+        allow = new Switch(this);
+        allow.setText("Let others control this phone");
+        allow.setTextColor(TEXT);
+        allow.setTextSize(16);
+        allow.setEnabled(hasControl()); // the standard edition has nothing to switch on
+        allow.setChecked(hasControl() && ShareService.controlAllowed(this));
+        allow.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean on) {
+                if (!v.isEnabled()) return;
+                prefs().edit().putBoolean("allowControl", on).apply();
+                if (ShareService.instance != null) ShareService.instance.controlSwitched();
+                render();
+            }
+        });
+        c.addView(allow);
+        controlNote = label("", 14, MUTE, false);
+        c.addView(controlNote, spaced());
         control = button("Open Accessibility settings", 0xff2b3444);
         control.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
@@ -259,12 +275,13 @@ public class MainActivity extends Activity {
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);
-        if (!hasControl()) controlNote.setText("Devices you allow can watch this phone. To let them tap and type, install the control edition from your computer (see your website's phone page).");
+        if (!hasControl()) controlNote.setText("This is the standard app: devices you allow can only watch. Control needs the control edition, installed from a computer (see your website's phone page).");
+        else if (!ShareService.controlAllowed(this)) controlNote.setText("Off. Devices you allow can only watch.");
         else controlNote.setText(ControlService.instance != null
-                ? "✓ Remote control is on. Devices you allow can tap, swipe and type. You can switch it off in Accessibility settings."
+                ? "✓ On. Devices you allow can tap, swipe and type. Switch it off any time."
                 : "Remote control is off. To let an allowed device tap, swipe and type: open Accessibility settings, choose MirrorLink control and turn it on."
                 + (Build.VERSION.SDK_INT >= 33 ? "\n\nIf Android says \"Restricted setting\": open this app's info page, tap ⋮ at the top, choose \"Allow restricted settings\", then try again." : ""));
-        if (hasControl() && ControlService.instance == null) control.setVisibility(View.VISIBLE);
+        if (hasControl() && ShareService.controlAllowed(this) && ControlService.instance == null) control.setVisibility(View.VISIBLE);
         if (!on) {
             saved.setVisibility(View.GONE);
             savedShown = peersShown = null;
@@ -326,14 +343,15 @@ public class MainActivity extends Activity {
             b.setMessage("Check that the other device shows " + r.code + ".\n\nAllow only your own devices or people you know. Never a caller or a stranger.");
             b.setView(always);
             // only offer control when this app can actually give it
-            if (hasControl()) b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            final boolean offer = hasControl() && ShareService.controlAllowed(this);
+            if (offer) b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 host.answer(r.id, true, true, always.isChecked());
                 if (ControlService.instance == null) {
                     Toast.makeText(MainActivity.this, "One more step: turn on MirrorLink control", Toast.LENGTH_LONG).show();
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                 }
             } });
-            else b.setMessage("Check that the other device shows " + r.code + ".\n\nThis is the standard app: the other device can watch but not control. Allow only people you know.");
+            else b.setMessage("Check that the other device shows " + r.code + ".\n\n" + (hasControl() ? "Control is switched off" : "This is the standard app") + ": the other device can watch but not control. Allow only people you know.");
             b.setNeutralButton("View only", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, true, false, always.isChecked()); } });
             b.setNegativeButton("Deny", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { host.answer(r.id, false, false, false); } });
         }
