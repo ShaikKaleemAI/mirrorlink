@@ -30,6 +30,7 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int BG = 0xff0e1116, CARD = 0xff181d25, TEXT = 0xffeef1f6, MUTE = 0xff9aa4b2, ACCENT = 0xff4f8cff, RED = 0xffd9534f;
     private EditText address;
+    private String installedFrom; // the website this app was downloaded from
     private Button start, stop, control;
     private LinearLayout live, peers, saved, setup, watch, place;
     private EditText typed;
@@ -131,7 +132,8 @@ public class MainActivity extends Activity {
         address.setHint("https://your-site.onrender.com");
         address.setSingleLine(true);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(prefs().getString("site", ""));
+        installedFrom = clean(Stamp.read(getPackageCodePath()));
+        address.setText(prefs().getString("site", installedFrom == null ? "" : installedFrom));
         if (address.getText().length() == 0) address.setText(getString(R.string.site));
         place.addView(address);
 
@@ -244,7 +246,7 @@ public class MainActivity extends Activity {
         boolean on = host != null;
         stop.setVisibility(on ? View.VISIBLE : View.GONE);
         watch.setVisibility(on ? View.GONE : View.VISIBLE);
-        place.setVisibility(on ? View.GONE : View.VISIBLE);
+        place.setVisibility(on || installedFrom != null ? View.GONE : View.VISIBLE);
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);

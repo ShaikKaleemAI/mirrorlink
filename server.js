@@ -32,6 +32,37 @@ async function iceServers() {
   } catch (e) { console.error('TURN unavailable:', e.message); turn = env.TURN_URL ? 'ready' : 'error'; return ice; }
 }
 
+// Adds one entry to the APK's signing block. The signature does not cover this block's extra entries,
+// so the app stays validly signed; only the block's sizes and the zip's pointer past it change.
+function stampApk(apk, text) {
+  let end = apk.length - 22;
+  while (end >= 0 && apk.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) return apk;
+  const list = apk.readUInt32LE(end + 16);
+  if (apk.toString('latin1', list - 16, list) !== 'APK Sig Block 42') return apk;
+  const size = Number(apk.readBigUInt64LE(list - 24)), start = list - size - 8;
+  const pair = (id, value) => {
+    const b = Buffer.alloc(12 + value.length);
+    b.writeBigUInt64LE(BigInt(4 + value.length), 0); b.writeUInt32LE(id, 8); value.copy(b, 12);
+    return b;
+  };
+  const pairs = [];
+  for (let at = start + 8; at < list - 24;) {
+    const length = Number(apk.readBigUInt64LE(at)), id = apk.readUInt32LE(at + 8);
+    if (id !== 0x42726577 && id !== 0x4d4c6e6b) pairs.push(apk.subarray(at, at + 8 + length)); // drop old padding and stamp
+    at += 8 + length;
+  }
+  pairs.push(pair(0x4d4c6e6b, Buffer.from(text)));
+  const used = pairs.reduce((n, p) => n + p.length, 0) + 32; // two sizes and the magic
+  pairs.push(pair(0x42726577, Buffer.alloc((4096 - ((used + 12) % 4096)) % 4096))); // keep a whole number of pages
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64LE(BigInt(pairs.reduce((n, p) => n + p.length, 0) + 24));
+  const block = Buffer.concat([length, ...pairs, length, Buffer.from('APK Sig Block 42')]);
+  const out = Buffer.concat([apk.subarray(0, start), block, apk.subarray(list)]);
+  out.writeUInt32LE(start + block.length, end + block.length - size - 8 + 16);
+  return out;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/config') {
@@ -68,12 +99,15 @@ const server = http.createServer(async (req, res) => {
     ].join('\r\n'));
   }
   if (url === '/MirrorLink.apk' || url === '/MirrorLink-control.apk') { // the Android app, standard and control editions
-    const apk = path.resolve(__dirname, 'public', url.slice(1));
-    return fs.stat(apk, (err, s) => {
+    return fs.readFile(path.resolve(__dirname, 'public', url.slice(1)), (err, data) => {
       if (err) { res.writeHead(404); return res.end('Not found'); }
-      res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': s.size,
-        'Content-Disposition': `attachment; filename="${url.slice(1)}"`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
-      fs.createReadStream(apk).pipe(res);
+      // tell the app which website it came from, so nobody has to type the address
+      const host = String(req.headers.host || '');
+      const proto = String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim();
+      if (/^[a-z0-9.-]{1,200}(:\d{1,5})?$/i.test(host) && /^https?$/.test(proto)) data = stampApk(data, `${proto}://${host}`);
+      res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': data.length,
+        'Content-Disposition': `attachment; filename="${url.slice(1)}"`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+      res.end(data);
     });
   }
   const f = Object.hasOwn(files, url) && files[url];
