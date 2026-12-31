@@ -268,6 +268,24 @@ public class MainActivity extends Activity {
         final Runnable r = new Runnable() { public void run() { runOnUiThread(new Runnable() { public void run() { render(); } }); } };
         ShareService.onChange = r;
         render();
+        askForControl();
+    }
+
+    private boolean askedControl;
+
+    /** once each time the app is opened: say what the permission does, then go to where it is turned on */
+    private void askForControl() {
+        if (askedControl || !hasControl() || ControlService.instance != null || !ShareService.controlAllowed(this)) return;
+        askedControl = true;
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Allow control of this phone?");
+        b.setMessage("With the Accessibility permission, devices you allow can tap, swipe and type on this phone while you share it. "
+                + "Allow only your own devices or people you know.\n\nOn the next screen choose MirrorLink control and turn it on.");
+        b.setPositiveButton("Continue", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } });
+        b.setNegativeButton("Not now", null);
+        b.show();
     }
 
     @Override protected void onPause() {
