@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private ImageView qr;
     private TextView code, status, controlNote;
     private Switch allow;
+    private Button offline;
     private String drawn = "", savedShown = null, peersShown = null;
     private AlertDialog dialog;
     private String dialogFor = "";
@@ -96,6 +97,9 @@ public class MainActivity extends Activity {
             public void onCheckedChanged(CompoundButton v, boolean on) { prefs().edit().putBoolean("fast", on).apply(); }
         });
         setup.addView(fast);
+        offline = button("", 0xff2b3444);
+        offline.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nearby(); } });
+        setup.addView(offline, spaced());
         start = button("Share my screen", ACCENT);
         start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
         setup.addView(start, spaced());
@@ -152,6 +156,7 @@ public class MainActivity extends Activity {
         address.setText(prefs().getString("site", installedFrom == null ? "" : installedFrom));
         if (address.getText().length() == 0) address.setText(getString(R.string.site));
         place.addView(address);
+        showNearby();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -219,7 +224,51 @@ public class MainActivity extends Activity {
         return site;
     }
 
+    /* ---- without internet: a computer on the same Wi-Fi or hotspot takes the website's place ---- */
+    private void showNearby() {
+        String to = prefs().getString("nearby", "");
+        offline.setText(to.isEmpty() ? "No internet? Use a computer" : "Offline: using " + to + " (change)");
+    }
+
+    private void nearby() {
+        final EditText box = new EditText(this);
+        box.setHint("192.168.43.20:47800");
+        box.setSingleLine(true);
+        box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        box.setText(prefs().getString("nearby", ""));
+        new AlertDialog.Builder(this).setTitle("Computer's address")
+                .setMessage("Open MirrorLink Offline on the computer. Type the address it shows. Both must be on the same Wi-Fi or hotspot.")
+                .setView(box)
+                .setPositiveButton("Use it", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    String to = box.getText().toString().trim().replace("http://", "");
+                    if (to.isEmpty()) return;
+                    if (to.indexOf(':') < 0) to += ":47800";
+                    // only addresses of a local network, since this connection is not over https
+                    if (!to.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254)\\.\\d+\\.\\d+:\\d{1,5}")) {
+                        Toast.makeText(MainActivity.this, "That is not an address on a local network", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    SharedPreferences.Editor e = prefs().edit();
+                    if (prefs().getString("nearby", "").isEmpty()) e.putString("online", address.getText().toString());
+                    e.putString("nearby", to).putString("site", "http://" + to).apply();
+                    address.setText("http://" + to);
+                    showNearby();
+                } })
+                .setNegativeButton("Use internet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    if (prefs().getString("nearby", "").isEmpty()) return;
+                    String back = prefs().getString("online", "");
+                    if (back.isEmpty()) back = installedFrom == null ? getString(R.string.site) : installedFrom;
+                    prefs().edit().remove("nearby").putString("site", back).apply();
+                    address.setText(back);
+                    showNearby();
+                } }).show();
+    }
+
     private void browse(String path) {
+        if (!prefs().getString("nearby", "").isEmpty()) {
+            Toast.makeText(this, "Watching from the phone needs internet. Tap the Offline button and choose Use internet.", Toast.LENGTH_LONG).show();
+            return;
+        }
         String site = site();
         if (site != null) startActivity(new Intent(this, WebActivity.class).putExtra("url", site + path));
     }

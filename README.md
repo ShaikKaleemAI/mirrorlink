@@ -65,3 +65,14 @@ countries), so install it with `adb install -r MirrorLink-control.apk`. Publishi
 
 Both have the same package name and signing key, so one can be installed over the other.
 Rebuild with `android/build.sh` (set `SITE` to fill in your address). Keep the keystore private.
+
+## MirrorLink Offline (Windows, no internet)
+
+`windows/` is a single program with the website, the relay and mouse/keyboard control built in.
+Devices only need to be on the same Wi-Fi or hotspot.
+
+- Laptop to laptop: install it on both. Share on one; on the other pick it from the list and type its code.
+- Phone to laptop: in the Android app tap **No internet? Use a computer** and enter the address the laptop shows.
+- Not yet: watching a laptop from the phone without internet.
+
+Build the installer (needs Go and NSIS): `npm install && windows/build.sh`
