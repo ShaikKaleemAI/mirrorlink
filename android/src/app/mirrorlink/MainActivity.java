@@ -373,11 +373,17 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** on in Android's settings, which can be true before (or without) Android actually starting the service */
+    private boolean switchedOn() {
+        String on = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return on != null && on.contains(getPackageName() + "/");
+    }
+
     private boolean askedControl;
 
     /** once each time the app is opened: say what the permission does, then go to where it is turned on */
     private void askForControl() {
-        if (askedControl || !hasControl() || ControlService.instance != null || !ShareService.controlAllowed(this)) return;
+        if (askedControl || !hasControl() || ControlService.instance != null || switchedOn() || !ShareService.controlAllowed(this)) return;
         askedControl = true;
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("Allow control of this phone?");
@@ -413,6 +419,8 @@ public class MainActivity extends Activity {
         else if (!ShareService.controlAllowed(this)) controlNote.setText("Off. Devices you allow can only watch.");
         else controlNote.setText(ControlService.instance != null
                 ? "✓ On. Devices you allow can tap, swipe and type. Switch it off any time."
+                : switchedOn() ? "MirrorLink control is switched on, but Android has not started it. This can happen after an update. "
+                + "Open Accessibility settings, turn MirrorLink control off, then on again. If it still does not start, restart the phone."
                 : "Remote control is off. To let an allowed device tap, swipe and type: open Accessibility settings, choose MirrorLink control and turn it on."
                 + (Build.VERSION.SDK_INT >= 33 ? "\n\nIf Android says \"Restricted setting\": open this app's info page, tap ⋮ at the top, choose \"Allow restricted settings\", then try again." : ""));
         if (hasControl() && ShareService.controlAllowed(this) && ControlService.instance == null) control.setVisibility(View.VISIBLE);

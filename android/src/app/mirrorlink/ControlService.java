@@ -45,7 +45,11 @@ public class ControlService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) { } // nothing on the screen is read unless someone types
     @Override public void onInterrupt() { }
 
-    private static void changed() { Runnable r = onChange; if (r != null) r.run(); }
+    // while sharing the share service listens; otherwise tell the screen, which is usually drawn before this service starts
+    private static void changed() {
+        Runnable r = onChange != null ? onChange : ShareService.onChange;
+        if (r != null) r.run();
+    }
 
     void input(final JSONObject m) {
         main.post(new Runnable() { public void run() {
