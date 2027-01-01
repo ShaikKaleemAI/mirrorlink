@@ -118,7 +118,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	case "/app/info":
 		host, _ := os.Hostname()
 		answer(w, map[string]any{"name": host, "addresses": addresses(), "key": appKey, "helper": code,
-			"version": version, "built": built, "update": updateState()})
+			"version": version, "built": built, "site": site, "update": updateState()})
 	case "/app/update":
 		if r.Method != "POST" || !sameOrigin(r) || r.URL.Query().Get("key") != appKey {
 			http.Error(w, "forbidden", 403)

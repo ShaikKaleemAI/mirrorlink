@@ -25,7 +25,7 @@ public class WebActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         frame = new FrameLayout(this);
         web = new WebView(this);
-        web.setBackgroundColor(0xff0e1116);
+        web.setBackgroundColor(0xfff3f5f9);
         frame.addView(web);
         setContentView(frame);
         WebSettings s = web.getSettings();

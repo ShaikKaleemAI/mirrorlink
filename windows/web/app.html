@@ -1,21 +1,36 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MirrorLink Offline</title><link rel="stylesheet" href="/style.css">
+<title>MirrorLink</title><link rel="stylesheet" href="/style.css">
 <style>
-main{max-width:460px;margin:auto;padding:24px 16px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
-h2,h3{text-align:center;margin:4px 0}
-button,input{width:100%;box-sizing:border-box}
+main{max-width:460px;margin:auto;padding:24px 16px;display:grid}
+#main{gap:14px}
+.card,#main,#old{grid-template-columns:minmax(0,1fr);gap:10px}.card,#online,#offline{display:grid;gap:10px}
+#offline,#online{gap:14px}
+button,input{width:100%;min-height:48px}
+ol{padding-left:22px}li{margin:6px 0}
 #addr{font:600 18px monospace;text-align:center;user-select:all}
 #list{display:grid;gap:8px}
 input{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
-</style></head><body>
+</style></head><body class="offline">
 <main id="old" style="display:none">
   <h2>Update required</h2>
   <p class="mute" id="state" style="text-align:center"></p>
   <button class="primary" id="update">Update now</button>
 </main>
 <main id="main">
-  <h2>MirrorLink Offline</h2>
-  <p class="mute" style="text-align:center">No internet needed. Put both devices on the same Wi-Fi or phone hotspot.</p>
+  <header><h1>MirrorLink</h1><p class="mute">See, share and control screens between your own devices.</p></header>
+  <div class="seg" role="tablist" aria-label="Connection type">
+    <button type="button" role="tab" id="tabOn" aria-selected="false">Online</button>
+    <button type="button" role="tab" id="tabOff" aria-selected="true">Offline</button>
+  </div>
+  <div id="online" class="hidden">
+    <section class="card">
+      <h3>Connect over the internet</h3>
+      <p class="mute">Online works anywhere. It opens the MirrorLink website, where you can view or share a screen.</p>
+      <button class="primary" id="web">Open the website</button>
+    </section>
+  </div>
+  <div id="offline">
+  <p class="mute">Offline needs no internet. Put both devices on the same Wi-Fi or phone hotspot.</p>
   <section class="card">
     <h3>Share this computer</h3>
     <p class="mute">Others connect with the code you will see. You approve each one.</p>
@@ -33,13 +48,14 @@ input{padding:10px;border-radius:10px;border:1px solid var(--line);background:va
   <section class="card">
     <h3>See and control a phone</h3>
     <ol>
-      <li>In the phone app tap <b>No internet? Use a computer</b> and enter:<div id="addr">…</div></li>
+      <li>In the phone app choose <b>Offline</b> and enter:<div id="addr">…</div></li>
       <li>On the phone tap <b>Share my screen</b>.</li>
       <li>Here, tap below and type the phone's code.</li>
     </ol>
     <button id="phone">Type the phone's code</button>
   </section>
   <p class="mute" style="text-align:center">Only allow people you know. Closing the black MirrorLink window stops everything.</p>
+  </div>
 </main>
 <p class="mute" id="version" style="text-align:center;font-size:12px"></p>
 <script>
@@ -49,6 +65,13 @@ async function use(to, next) {
   const r = await fetch(`/app/target?key=${info.key}&to=${encodeURIComponent(to)}`, { method: 'POST' });
   if (r.ok) location.href = next; else alert('That is not an address on this network.');
 }
+function setMode(off) {
+  $('tabOn').setAttribute('aria-selected', !off); $('tabOff').setAttribute('aria-selected', off);
+  document.body.classList.toggle('offline', off);
+  $('online').classList.toggle('hidden', off); $('offline').classList.toggle('hidden', !off);
+}
+$('tabOn').onclick = () => setMode(false);
+$('tabOff').onclick = () => setMode(true);
 function showUpdate() {
   const u = info.update;
   $('version').textContent = `Version ${info.version} · updated ${info.built}`;
@@ -74,11 +97,12 @@ async function search() {
   showUpdate();
   setInterval(async () => { try { info = { ...info, ...await (await fetch('/app/info')).json() }; showUpdate(); } catch {} }, 2000);
   $('addr').textContent = info.addresses.join('\n') || 'Join a Wi-Fi or hotspot, then reopen';
-  $('addr').style.whiteSpace = 'pre';
+  $('addr').style.whiteSpace = 'pre-wrap';
   $('share').onclick = () => use('', `/share#helper=${info.helper}`);
   $('phone').onclick = () => use('', '/');
   $('go').onclick = () => $('manual').value.trim() && use($('manual').value.trim(), '/');
   $('again').onclick = search;
+  $('web').onclick = () => window.open(info.site, '_blank');
   search();
 })();
 </script>

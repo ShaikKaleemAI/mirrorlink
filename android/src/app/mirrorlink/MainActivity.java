@@ -29,7 +29,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class MainActivity extends Activity {
-    private static final int BG = 0xff0e1116, CARD = 0xff181d25, TEXT = 0xffeef1f6, MUTE = 0xff9aa4b2, ACCENT = 0xff4f8cff, RED = 0xffd9534f;
+    // blue means online, green means offline
+    private static final int BG = 0xfff3f5f9, CARD = 0xffffffff, TEXT = 0xff162034, MUTE = 0xff55617a, LINE = 0xffdce2ec,
+            SOFT = 0xffe8edf5, ACCENT = 0xff1d5fd1, GREEN = 0xff0b7a5c, RED = 0xffbf2638, SECOND = 0;
+    private Button tabOn, tabOff;
+    private LinearLayout away, tabs;
     private EditText address;
     private String installedFrom; // the website this app was downloaded from
     private Button start, stop, control;
@@ -52,10 +56,28 @@ public class MainActivity extends Activity {
         LinearLayout root = column();
         root.setPadding(dp(16), dp(20), dp(16), dp(32));
         root.addView(label("MirrorLink", 26, TEXT, true));
-        root.addView(label("See and control another screen, or share this phone's.", 14, MUTE, false));
+        root.addView(label("See, share and control screens between your own devices.", 14, MUTE, false));
+
+        tabs = new LinearLayout(this);
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tabs.setBackground(shape(SOFT, dp(12), 0));
+        tabOn = button("Online", SECOND);
+        tabOff = button("Offline", SECOND);
+        tabs.addView(tabOn, new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(tabOff, new LinearLayout.LayoutParams(0, -2, 1));
+        tabOn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goOnline(); } });
+        tabOff.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (!isOffline()) nearby(); } });
+        root.addView(tabs, spaced());
+
+        away = card(root);
+        away.addView(label("Offline: share this phone to a computer", 17, TEXT, true));
+        away.addView(label("No internet needed. Put the phone and the computer on the same Wi-Fi or hotspot, and open MirrorLink Offline on the computer. To view another screen on this phone, choose Online.", 14, MUTE, false), spaced());
+        offline = button("", SECOND);
+        offline.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nearby(); } });
+        away.addView(offline, spaced());
 
         watch = card(root);
-        watch.addView(label("Connect to another screen", 17, TEXT, true));
+        watch.addView(label("View another screen", 17, TEXT, true));
         Button scan = button("Scan QR code", ACCENT);
         scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
         watch.addView(scan, spaced());
@@ -66,19 +88,23 @@ public class MainActivity extends Activity {
         typed.setSingleLine(true);
         typed.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         watch.addView(typed, spaced());
-        Button connect = button("Connect with code", 0xff2b3444);
+        Button connect = button("Connect with code", SECOND);
         connect.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             String c = typed.getText().toString().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
             if (c.length() != 8) typed.setError("The code has 8 letters and numbers");
             else browse("/#code=" + c);
         } });
         watch.addView(connect, spaced());
-        Button mine = button("Saved devices and photo scan", 0xff2b3444);
+        Button mine = button("Saved devices and photo scan", SECOND);
         mine.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
         watch.addView(mine, spaced());
 
         setup = card(root);
         setup.addView(label("Share this phone", 17, TEXT, true));
+        setup.addView(label("Get a QR code and a code. You approve everyone who connects.", 14, MUTE, false));
+        start = button("Share my screen", ACCENT);
+        start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
+        setup.addView(start, spaced());
         if (Build.VERSION.SDK_INT >= 29) {
             CheckBox sound = new CheckBox(this);
             sound.setText("Share the phone's sound");
@@ -98,12 +124,6 @@ public class MainActivity extends Activity {
             public void onCheckedChanged(CompoundButton v, boolean on) { prefs().edit().putBoolean("fast", on).apply(); }
         });
         setup.addView(fast);
-        offline = button("", 0xff2b3444);
-        offline.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nearby(); } });
-        setup.addView(offline, spaced());
-        start = button("Share my screen", ACCENT);
-        start.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
-        setup.addView(start, spaced());
         stop = button("Stop sharing", RED);
         stop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggle(); } });
         root.addView(stop, spaced());
@@ -137,7 +157,7 @@ public class MainActivity extends Activity {
         c.addView(allow);
         controlNote = label("", 14, MUTE, false);
         c.addView(controlNote, spaced());
-        control = button("Open Accessibility settings", 0xff2b3444);
+        control = button("Open Accessibility settings", SECOND);
         control.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         } });
@@ -157,7 +177,6 @@ public class MainActivity extends Activity {
         address.setText(prefs().getString("site", installedFrom == null ? "" : installedFrom));
         if (address.getText().length() == 0) address.setText(getString(R.string.site));
         place.addView(address);
-        showNearby();
 
         updater = new Updater(this);
         TextView version = label(updater.label(), 12, MUTE, false);
@@ -168,6 +187,7 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(BG);
         scroll.addView(root);
         setContentView(scroll);
+        showNearby();
         link(getIntent());
     }
 
@@ -231,9 +251,30 @@ public class MainActivity extends Activity {
     }
 
     /* ---- without internet: a computer on the same Wi-Fi or hotspot takes the website's place ---- */
+    private boolean isOffline() { return !prefs().getString("nearby", "").isEmpty(); }
+
     private void showNearby() {
-        String to = prefs().getString("nearby", "");
-        offline.setText(to.isEmpty() ? "No internet? Use a computer" : "Offline: using " + to + " (change)");
+        boolean off = isOffline();
+        offline.setText("Computer: " + prefs().getString("nearby", "") + "  (change)");
+        tab(tabOn, !off, ACCENT);
+        tab(tabOff, off, GREEN);
+        tint(start, off ? GREEN : ACCENT);
+        render();
+    }
+
+    private void tab(Button b, boolean chosen, int color) {
+        tint(b, chosen ? color : SOFT);
+        b.setTextColor(chosen ? Color.WHITE : MUTE);
+        b.setSelected(chosen);
+    }
+
+    private void goOnline() {
+        if (!isOffline()) return;
+        String back = prefs().getString("online", "");
+        if (back.isEmpty()) back = installedFrom == null ? getString(R.string.site) : installedFrom;
+        prefs().edit().remove("nearby").putString("site", back).apply();
+        address.setText(back);
+        showNearby();
     }
 
     private void nearby() {
@@ -260,19 +301,12 @@ public class MainActivity extends Activity {
                     address.setText("http://" + to);
                     showNearby();
                 } })
-                .setNegativeButton("Use internet", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                    if (prefs().getString("nearby", "").isEmpty()) return;
-                    String back = prefs().getString("online", "");
-                    if (back.isEmpty()) back = installedFrom == null ? getString(R.string.site) : installedFrom;
-                    prefs().edit().remove("nearby").putString("site", back).apply();
-                    address.setText(back);
-                    showNearby();
-                } }).show();
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void browse(String path) {
         if (!prefs().getString("nearby", "").isEmpty()) {
-            Toast.makeText(this, "Watching from the phone needs internet. Tap the Offline button and choose Use internet.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Viewing on this phone needs internet. Choose Online at the top.", Toast.LENGTH_LONG).show();
             return;
         }
         String site = site();
@@ -366,8 +400,10 @@ public class MainActivity extends Activity {
         Host host = s == null ? null : s.host();
         boolean on = host != null;
         stop.setVisibility(on ? View.VISIBLE : View.GONE);
-        watch.setVisibility(on ? View.GONE : View.VISIBLE);
-        place.setVisibility(on || installedFrom != null ? View.GONE : View.VISIBLE);
+        watch.setVisibility(on || isOffline() ? View.GONE : View.VISIBLE);
+        away.setVisibility(on || !isOffline() ? View.GONE : View.VISIBLE);
+        tabs.setVisibility(on ? View.GONE : View.VISIBLE);
+        place.setVisibility(on || isOffline() || installedFrom != null ? View.GONE : View.VISIBLE);
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);
@@ -491,10 +527,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout card(LinearLayout parent) {
         LinearLayout l = column();
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(CARD);
-        g.setCornerRadius(dp(16));
-        l.setBackground(g);
+        l.setBackground(shape(CARD, dp(14), LINE));
         l.setPadding(dp(16), dp(14), dp(16), dp(14));
         parent.addView(l, spaced());
         return l;
@@ -509,18 +542,25 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private void tint(Button b, int color) {
+    private GradientDrawable shape(int color, int radius, int border) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
-        g.setCornerRadius(dp(12));
-        b.setBackground(g);
+        g.setCornerRadius(radius);
+        if (border != 0) g.setStroke(dp(1), border);
+        return g;
+    }
+
+    /** SECOND is the quiet, outlined kind of button */
+    private void tint(Button b, int color) {
+        b.setBackground(shape(color == SECOND ? CARD : color, dp(10), color == SECOND ? LINE : 0));
+        b.setTextColor(color == SECOND ? TEXT : Color.WHITE);
+        b.setStateListAnimator(null);
     }
 
     private Button button(String s, int color) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
         b.setTextSize(16);
         b.setMinHeight(dp(52));
         tint(b, color);
@@ -533,7 +573,7 @@ public class MainActivity extends Activity {
         r.setPadding(0, dp(6), 0, dp(6));
         TextView t = label(name + "\n" + detail, 15, TEXT, false);
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        Button b = button(action, 0xff2b3444);
+        Button b = button(action, SECOND);
         b.setTextSize(14);
         r.addView(b, new LinearLayout.LayoutParams(-2, -2));
         b.setOnClickListener(click);
