@@ -133,7 +133,7 @@ const mine = () => laptops().find(l => l.room === room);
 const keepLaptops = list => localStorage.setItem('laptops', JSON.stringify(list));
 const forgetLaptop = () => keepLaptops(laptops().filter(l => l.room !== room));
 let quality = 'auto';
-let fails = 0, linked = false, relayOff = false;
+let fails = 0, linked = false, relayOff = false, stuck = false;
 let resume = qrKid ? null : load() || mine(), ws, attempt = 0, lostAt = 0, retryT, dropT, soundOn = false;
 
 function show(title, sub = '', code = '') { $('app').classList.add('hidden'); $('gate').classList.remove('hidden'); $('title').textContent = title; $('sub').textContent = sub; $('code').textContent = code; }
@@ -149,10 +149,12 @@ function showApp() {
   $('gate').classList.add('hidden'); $('app').classList.remove('hidden'); layout(); sync(); drawCursor();
 }
 v.addEventListener('resize', showApp); v.addEventListener('loadeddata', showApp);
+// nothing to press: a network that blocks the link is tried again by itself
 function unreachable() {
-  close(); $('again').classList.add('hidden'); $('retry').classList.remove('hidden');
-  show('Cannot reach the laptop', 'The two networks are blocking a direct connection. Put both devices on the same Wi-Fi or phone hotspot, then try again.'
-    + (relayOff ? ' To work across any network, this site needs a relay (TURN) server set up.' : ''));
+  close(); stuck = true; $('again').classList.add('hidden'); $('retry').classList.add('hidden');
+  show('Still trying to connect', 'These two networks are blocking a direct link. Put both devices on the same Wi-Fi or phone hotspot. It connects by itself.'
+    + (relayOff ? ' To work across these networks, this website needs a relay (TURN) server set up.' : ''));
+  retryT = setTimeout(connect, 8000);
 }
 // video and control go straight between the devices, so a working stream is left alone when the server link hiccups
 const alive = () => pc?.connectionState === 'connected';
@@ -163,12 +165,14 @@ function lost() {
   close();
   if (!resume) return end('Connection lost');
   lostAt ||= Date.now();
-  if (Date.now() - lostAt > 120000) { $('retry').classList.remove('hidden'); return show('Could not reconnect', 'Check the laptop is on and sharing, and put both devices on the same Wi-Fi.'); }
-  $('again').textContent = attempt > 2 ? 'Still trying. Same Wi-Fi works best' : 'Reconnecting…';
-  if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden'); else show(mine() && !linked ? `Looking for ${mine().name}…` : 'Reconnecting…');
+  const long = Date.now() - lostAt > 60000; // keep trying for as long as the page is open
+  $('again').textContent = long ? 'Waiting for the other device…' : 'Reconnecting…';
+  if (!$('app').classList.contains('hidden')) $('again').classList.remove('hidden');
+  else if (!stuck) show(long ? 'Waiting for the other device…' : mine() && !linked ? `Looking for ${mine().name}…` : 'Connecting…',
+    long ? 'Check that it is on and still sharing. This connects by itself.' : '');
   retryT = setTimeout(connect, Math.min(8000, 500 * 2 ** attempt++));
 }
-$('retry').onclick = () => { $('retry').classList.add('hidden'); dead = false; resume ||= mine(); lostAt = 0; attempt = 0; fails = 0; show('Reconnecting…'); connect(); };
+$('retry').onclick = () => { $('retry').classList.add('hidden'); dead = false; resume ||= mine(); lostAt = 0; attempt = 0; fails = 0; stuck = false; show('Connecting…'); connect(); };
 
 async function connect() {
   close();
@@ -201,7 +205,7 @@ async function connect() {
     if (!d.sdp) return;
     clearTimeout(dropT);
     if (d.resume) remember(d.resume);
-    if (!linked) show('Connecting to the laptop…');
+    if (!linked && !stuck) show('Connecting…');
     // a link that never once forms is a network problem, so say so instead of looping
     const failed = () => (!linked && ++fails >= 2 ? unreachable() : lost());
     dropT = setTimeout(() => { if (pc?.connectionState !== 'connected') failed(); }, 12000);
@@ -210,7 +214,7 @@ async function connect() {
     peer.onconnectionstatechange = () => {
       const state = peer.connectionState;
       clearTimeout(dropT); clearTimeout(pillT);
-      if (state === 'connected') { linked = true; fails = 0; attempt = 0; lostAt = 0; $('again').classList.add('hidden'); showApp(); }
+      if (state === 'connected') { linked = true; stuck = false; fails = 0; attempt = 0; lostAt = 0; $('again').classList.add('hidden'); showApp(); }
       if (state === 'failed') failed();
       // short gaps heal by themselves: stay quiet, and only start over if it really is gone
       if (state === 'disconnected') {
