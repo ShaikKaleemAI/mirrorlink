@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private ImageView qr;
     private TextView code, status, controlNote;
     private Switch allow;
+    private Updater updater;
     private Button offline;
     private String drawn = "", savedShown = null, peersShown = null;
     private AlertDialog dialog;
@@ -158,6 +159,11 @@ public class MainActivity extends Activity {
         place.addView(address);
         showNearby();
 
+        updater = new Updater(this);
+        TextView version = label(updater.label(), 12, MUTE, false);
+        version.setGravity(Gravity.CENTER);
+        root.addView(version, spaced());
+
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.addView(root);
@@ -170,7 +176,7 @@ public class MainActivity extends Activity {
     // the website opens the app with its own address, so it does not have to be typed
     private void link(Intent i) {
         Uri u = i == null ? null : i.getData();
-        if (u == null || !"mirrorlinkphone".equals(u.getScheme())) return;
+        if (updater.outdated() || u == null || !"mirrorlinkphone".equals(u.getScheme())) return;
         final String site = clean(u.getQueryParameter("site"));
         if (site == null || site.equals(clean(address.getText().toString()))) return;
         // any web page can open this link, so the person confirms a new address
@@ -317,7 +323,20 @@ public class MainActivity extends Activity {
         final Runnable r = new Runnable() { public void run() { runOnUiThread(new Runnable() { public void run() { render(); } }); } };
         ShareService.onChange = r;
         render();
-        askForControl();
+        updater.check(home());
+        if (!updater.outdated()) askForControl();
+    }
+
+    /** the website this app updates itself from, also while it is using a nearby computer */
+    private String home() {
+        if (installedFrom != null) return installedFrom;
+        String online = prefs().getString("nearby", "").isEmpty() ? prefs().getString("site", "") : prefs().getString("online", "");
+        return online == null || online.isEmpty() ? clean(getString(R.string.site)) : clean(online);
+    }
+
+    @Override protected void onDestroy() {
+        updater.close();
+        super.onDestroy();
     }
 
     private boolean askedControl;

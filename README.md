@@ -76,3 +76,13 @@ Devices only need to be on the same Wi-Fi or hotspot.
 - Not yet: watching a laptop from the phone without internet.
 
 Build the installer (needs Go and NSIS): `npm install && windows/build.sh`
+
+## Releasing an update
+
+Installed apps read `public/version.json`. When it lists a newer release, they stop working until updated.
+
+- Android: raise `versionCode` and `versionName` in `android/AndroidManifest.xml`, run `android/build.sh` with the same keystore.
+- Windows: raise `BUILD` and `NAME` in `windows/build.sh`, run it with the same update key (`UPDATE_KEY`).
+- Push everything in `public/` together, so the version file and the downloads always match.
+
+Keep the keystore and the update key private and backed up. Without them installed apps cannot be updated.

@@ -50,7 +50,7 @@ func serveHelper() error {
 			return
 		}
 		inputMu.Lock()
-		ok := wrong < 5 && subtle.ConstantTimeCompare([]byte(first.Code), []byte(code)) == 1
+		ok := !outdated() && wrong < 5 && subtle.ConstantTimeCompare([]byte(first.Code), []byte(code)) == 1
 		if !ok {
 			wrong++
 		}

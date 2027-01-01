@@ -138,6 +138,13 @@ public class LaunchTest extends ClassLoader {
                 call(main, "onCreate", bundle, null);
                 call(main, "onResume", null, null);
                 call(main, "onPause", null, null);
+                // the screen an out-of-date copy shows, and coming back to it
+                Field f = main.getClass().getDeclaredField("updater");
+                f.setAccessible(true);
+                Object updater = f.get(main);
+                call(updater, "block", null, null);
+                call(updater, "block", null, null);
+                System.out.println("PASS update screen opens on Android API " + version);
                 System.out.println("PASS app opens on Android API " + version);
                 call(l.loadClass("app.mirrorlink.WebActivity").getConstructor().newInstance(), "onCreate", bundle, null);
                 System.out.println("PASS connect screen opens on Android API " + version);

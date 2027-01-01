@@ -20,6 +20,12 @@ Function Start
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\MirrorLink.exe"'
 FunctionEnd
 
+; an automatic update runs silently: start the new version when it is done
+Function .onInstSuccess
+  IfSilent 0 +2
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\MirrorLink.exe"'
+FunctionEnd
+
 Section
   SetOutPath "$INSTDIR"
   ; close a running copy so it can be replaced
@@ -34,7 +40,7 @@ Section
   nsExec::Exec 'netsh advfirewall firewall add rule name="MirrorLink Offline" dir=in action=allow program="$INSTDIR\MirrorLink.exe" enable=yes profile=any remoteip=localsubnet'
   WriteRegStr HKLM "${KEY}" "DisplayName" "MirrorLink Offline"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegStr HKLM "${KEY}" "DisplayVersion" "1.0"
+  WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VERSION}"
 SectionEnd
 
 Section "Uninstall"

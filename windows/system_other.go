@@ -13,4 +13,5 @@ func apply(m input)                     { b, _ := json.Marshal(m); fmt.Println("
 func release()                          {}
 func pointer() (float64, float64, bool) { return 0.5, 0.5, true }
 func startSystem()                      {}
+func install(path string) error          { fmt.Println("INSTALL", path); return nil }
 func openWindow(url string)             {}

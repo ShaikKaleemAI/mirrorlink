@@ -8,6 +8,9 @@ const files = {
   '/': ['public/home.html', 'text/html'], '/share': ['public/index.html', 'text/html'],
   '/phone': ['public/phone.html', 'text/html'],
   '/jsqr.js': [require.resolve('jsqr'), 'text/javascript'], '/view': ['public/view.html', 'text/html'],
+  // what the installed apps look at to update themselves
+  '/version.json': ['public/version.json', 'application/json'],
+  '/MirrorLink-Offline-Setup.exe': ['public/MirrorLink-Offline-Setup.exe', 'application/octet-stream'],
   '/style.css': ['public/style.css', 'text/css'], '/secure.js': ['public/secure.js', 'text/javascript'],
   '/agent.py': ['helper/agent.py', 'text/plain'], '/requirements.txt': ['helper/requirements.txt', 'text/plain'],
   '/qr.js': [require.resolve('qrcode-generator'), 'text/javascript'],

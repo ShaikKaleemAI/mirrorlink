@@ -88,6 +88,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch path {
 	case "/ws":
+		if outdated() && local(r) && r.Header.Get("Origin") != "" {
+			http.Error(w, "update required", 426)
+			return
+		}
 		// our own window may be pointed at a nearby computer; everyone else always gets this computer's relay
 		// (browsers always send an Origin, so one without it is a program, such as the other computer's copy)
 		if local(r) && r.Header.Get("Origin") != "" {
@@ -113,7 +117,15 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "/app/info":
 		host, _ := os.Hostname()
-		answer(w, map[string]any{"name": host, "addresses": addresses(), "key": appKey, "helper": code})
+		answer(w, map[string]any{"name": host, "addresses": addresses(), "key": appKey, "helper": code,
+			"version": version, "built": built, "update": updateState()})
+	case "/app/update":
+		if r.Method != "POST" || !sameOrigin(r) || r.URL.Query().Get("key") != appKey {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		go checkForUpdate()
+		answer(w, updateState())
 	case "/app/peers":
 		answer(w, discover(1200*time.Millisecond))
 	case "/app/target":
@@ -138,6 +150,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		targetMu.Unlock()
 		answer(w, map[string]string{"to": t})
 	default:
+		if outdated() && (path == "/" || path == "/share" || path == "/view") {
+			http.Redirect(w, r, "/app", http.StatusFound)
+			return
+		}
 		p, ok := pages[path]
 		if !ok {
 			http.NotFound(w, r)
@@ -174,6 +190,7 @@ func main() {
 		go http.Serve(l6, http.HandlerFunc(handler))
 	}
 	go announce()
+	go watchForUpdates()
 	go func() {
 		if err := serveHelper(); err != nil {
 			fmt.Println("Mouse and keyboard control is unavailable (another MirrorLink control app may be open):", err)

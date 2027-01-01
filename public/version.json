@@ -1,0 +1,14 @@
+{
+ "android": {
+  "code": 15,
+  "name": "3.1",
+  "date": "1 Jan 2027, 15:31 IST"
+ },
+ "windows": {
+  "code": 2,
+  "name": "1.1",
+  "date": "1 Jan 2027, 10:52 IST",
+  "sha256": "bb8b9a74dcfd8d5cf879f6553b6e8d80676b4c4bb44d2bb573a1dca6a4b15a4c",
+  "signature": "5fae4fae67e62ed19f5f90de1600365b7f7ed63fe3c75cbbf1d0872d6e01850834bd6f2715d5eceaf8c724e10f35e015b2cecbdac7d978b24ca94e7fe752e705"
+ }
+}

@@ -10,7 +10,7 @@ RTC=${RTC:?set RTC to the android/libs folder of the unpacked react-native-webrt
 KEY=${KEY:-$HOME/keys/mirrorlink.keystore}
 # Android 14 compile files: https://github.com/Sable/android-platforms (android-34/android.jar)
 JAR=${ANDROID_JAR:?set ANDROID_JAR to an android.jar for API 34}
-SITE=${SITE:-}   # optional: your website, so the app does not ask for it
+SITE=${SITE:-https://mirrorlink-pr0z.onrender.com}   # where the app looks for updates when the download was not stamped
 RES=${FRAMEWORK_RES:-/usr/share/android-framework-res/framework-res.apk}
 ZXING=${ZXING:-/usr/share/java/core.jar}
 ASM=/usr/share/java/asm.jar:/usr/share/java/asm-tree.jar
@@ -18,7 +18,8 @@ OUT=$(mktemp -d)
 mkdir -p "$OUT"/{classes,gen,tool,rtc,apk/lib} ../public
 
 cp -r res "$OUT/res"
-printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="site">%s</string></resources>\n' "$SITE" > "$OUT/res/values/site.xml"
+BUILT=$(TZ=Asia/Kolkata date '+%-d %b %Y, %H:%M IST')
+printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="site">%s</string><string name="built">%s</string></resources>\n' "$SITE" "$BUILT" > "$OUT/res/values/site.xml"
 aapt2 compile --dir "$OUT/res" -o "$OUT/res.zip"
 link() { aapt2 link -o "$1" -I "$RES" --manifest "$2" --min-sdk-version 24 --target-sdk-version 34 "${@:3}" "$OUT/res.zip"; }
 link "$OUT/control.apk" AndroidManifest.xml --java "$OUT/gen"
@@ -49,4 +50,6 @@ pack() { # $1 = linked edition, $2 = output name
 pack standard MirrorLink.apk
 pack control MirrorLink-control.apk
 rm -rf "$OUT"
+# tell installed apps that this is now the only version that runs
+python3 ../tools/version.py android "code=$(grep -o 'versionCode="[0-9]*"' AndroidManifest.xml | grep -o '[0-9]*')" "name=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)" "date=$BUILT"
 ls -l ../public/*.apk

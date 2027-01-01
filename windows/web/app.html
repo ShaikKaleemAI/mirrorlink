@@ -8,7 +8,12 @@ button,input{width:100%;box-sizing:border-box}
 #list{display:grid;gap:8px}
 input{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 </style></head><body>
-<main>
+<main id="old" style="display:none">
+  <h2>Update required</h2>
+  <p class="mute" id="state" style="text-align:center"></p>
+  <button class="primary" id="update">Update now</button>
+</main>
+<main id="main">
   <h2>MirrorLink Offline</h2>
   <p class="mute" style="text-align:center">No internet needed. Put both devices on the same Wi-Fi or phone hotspot.</p>
   <section class="card">
@@ -36,12 +41,22 @@ input{padding:10px;border-radius:10px;border:1px solid var(--line);background:va
   </section>
   <p class="mute" style="text-align:center">Only allow people you know. Closing the black MirrorLink window stops everything.</p>
 </main>
+<p class="mute" id="version" style="text-align:center;font-size:12px"></p>
 <script>
 const $ = id => document.getElementById(id);
 let info;
 async function use(to, next) {
   const r = await fetch(`/app/target?key=${info.key}&to=${encodeURIComponent(to)}`, { method: 'POST' });
   if (r.ok) location.href = next; else alert('That is not an address on this network.');
+}
+function showUpdate() {
+  const u = info.update;
+  $('version').textContent = `Version ${info.version} · updated ${info.built}`;
+  $('old').style.display = u.required ? '' : 'none';
+  $('main').style.display = u.required ? 'none' : '';
+  $('state').textContent = u.message;
+  $('update').disabled = u.busy;
+  $('update').onclick = () => fetch(`/app/update?key=${info.key}`, { method: 'POST' });
 }
 async function search() {
   $('list').textContent = 'Searching…';
@@ -56,6 +71,8 @@ async function search() {
 }
 (async () => {
   info = await (await fetch('/app/info')).json();
+  showUpdate();
+  setInterval(async () => { try { info = { ...info, ...await (await fetch('/app/info')).json() }; showUpdate(); } catch {} }, 2000);
   $('addr').textContent = info.addresses.join('\n') || 'Join a Wi-Fi or hotspot, then reopen';
   $('addr').style.whiteSpace = 'pre';
   $('share').onclick = () => use('', `/share#helper=${info.helper}`);

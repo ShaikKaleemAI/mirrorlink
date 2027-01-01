@@ -238,6 +238,18 @@ func startSystem() {
 	}()
 }
 
+// runs the new installer; Windows asks the person to allow it
+func install(path string) error {
+	shell := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString(path)
+	args, _ := syscall.UTF16PtrFromString("/S")
+	if r, _, _ := shell.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(args)), 0, 1); r <= 32 {
+		return fmt.Errorf("not allowed to install (code %d)", r)
+	}
+	return nil
+}
+
 // a window of its own without address bar, using the Edge that Windows already has (or Chrome)
 func openWindow(url string) {
 	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LocalAppData")} {
