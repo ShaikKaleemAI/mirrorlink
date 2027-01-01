@@ -1,109 +1,130 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MirrorLink</title><link rel="stylesheet" href="/style.css">
 <style>
-main{max-width:460px;margin:auto;padding:24px 16px;display:grid}
-#main{gap:14px}
-.card,#main,#old{grid-template-columns:minmax(0,1fr);gap:10px}.card,#online,#offline{display:grid;gap:10px}
-#offline,#online{gap:14px}
-button,input{width:100%;min-height:48px}
-ol{padding-left:22px}li{margin:6px 0}
-#addr{font:600 18px monospace;text-align:center;user-select:all}
-#list{display:grid;gap:8px}
-input{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
-</style></head><body class="offline">
-<main id="old" style="display:none">
+main{max-width:480px;margin:auto;padding:24px 16px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.card{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+button,input{min-height:48px;width:100%}
+#list,#saved{display:grid;gap:8px}#saved:empty{display:none}
+#list button{text-align:left}
+#short{text-align:center;font:700 22px ui-monospace,monospace;letter-spacing:3px;text-transform:uppercase}
+.foot{text-align:center;font-size:12px}
+</style></head><body>
+<main id="old" class="hidden">
   <h2>Update required</h2>
-  <p class="mute" id="state" style="text-align:center"></p>
+  <p class="mute" id="state"></p>
   <button class="primary" id="update">Update now</button>
 </main>
 <main id="main">
   <header><h1>MirrorLink</h1><p class="mute">See, share and control screens between your own devices.</p></header>
-  <div class="seg" role="tablist" aria-label="Connection type">
-    <button type="button" role="tab" id="tabOn" aria-selected="false">Online</button>
-    <button type="button" role="tab" id="tabOff" aria-selected="true">Offline</button>
+  <div class="seg" role="tablist" aria-label="How to connect">
+    <button type="button" role="tab" id="tabNear">Nearby</button>
+    <button type="button" role="tab" id="tabAny">Anywhere</button>
   </div>
-  <div id="online" class="hidden">
-    <section class="card">
-      <h3>Connect over the internet</h3>
-      <p class="mute">Online works anywhere. It opens the MirrorLink website, where you can view or share a screen.</p>
-      <button class="primary" id="web">Open the website</button>
-    </section>
-  </div>
-  <div id="offline">
-  <p class="mute">Offline needs no internet. Put both devices on the same Wi-Fi or phone hotspot.</p>
+  <p class="mute" id="hint"></p>
   <section class="card">
     <h3>Share this computer</h3>
-    <p class="mute">Others connect with the code you will see. You approve each one.</p>
+    <p class="mute">You get a code, and you approve everyone who connects. Control is built in.</p>
     <button class="primary" id="share">Share my screen</button>
   </section>
   <section class="card">
-    <h3>Connect to a computer nearby</h3>
-    <p class="mute">It must be running MirrorLink Offline. Pick it, then type its code.</p>
-    <div id="list"></div>
-    <button id="again">Search again</button>
-    <p class="mute">Not listed? Type its address:</p>
-    <input id="manual" placeholder="192.168.43.20" autocomplete="off">
-    <button id="go">Connect to this address</button>
+    <h3>View another device</h3>
+    <div id="saved"></div>
+    <div id="near" class="card" style="border:0;padding:0">
+      <p class="mute">On the other device, choose Nearby and share. Then pick it here.</p>
+      <div id="list"></div>
+      <button id="again">Search again</button>
+      <details class="mute"><summary>Not listed? Type its address</summary><input id="manual" placeholder="192.168.43.20" autocomplete="off"></details>
+    </div>
+    <form id="enter" class="card" style="border:0;padding:0">
+      <input id="short" placeholder="Enter its code" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Code shown on the other device">
+      <button class="primary">Connect</button>
+      <p class="mute" id="note" role="status"></p>
+    </form>
   </section>
-  <section class="card">
-    <h3>See and control a phone</h3>
-    <ol>
-      <li>In the phone app choose <b>Offline</b> and enter:<div id="addr">…</div></li>
-      <li>On the phone tap <b>Share my screen</b>.</li>
-      <li>Here, tap below and type the phone's code.</li>
-    </ol>
-    <button id="phone">Type the phone's code</button>
-  </section>
-  <p class="mute" style="text-align:center">Only allow people you know. Closing the black MirrorLink window stops everything.</p>
-  </div>
+  <p class="mute foot">Only connect with your own devices or people you know. Closing this window stops everything.</p>
 </main>
-<p class="mute" id="version" style="text-align:center;font-size:12px"></p>
+<p class="mute foot" id="version"></p>
+<script src="/secure.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let info;
-async function use(to, next) {
-  const r = await fetch(`/app/target?key=${info.key}&to=${encodeURIComponent(to)}`, { method: 'POST' });
-  if (r.ok) location.href = next; else alert('That is not an address on this network.');
+let info, near = localStorage.getItem('mode') !== 'anywhere', picked = '';
+const post = (path, to) => fetch(`/app/${path}?key=${info.key}&to=${encodeURIComponent(to)}`, { method: 'POST' });
+const say = t => { $('note').textContent = t; };
+
+async function choose(nearby) {
+  near = nearby; localStorage.setItem('mode', near ? 'nearby' : 'anywhere');
+  await post('mode', near ? 'nearby' : 'anywhere');
+  $('tabNear').setAttribute('aria-selected', near); $('tabAny').setAttribute('aria-selected', !near);
+  document.body.classList.toggle('offline', near);
+  $('hint').textContent = near ? 'No internet needed. Both devices on the same Wi-Fi or hotspot.' : 'Uses the internet. The two devices can be anywhere.';
+  $('near').classList.toggle('hidden', !near);
+  say(''); saved(); if (near) search();
 }
-function setMode(off) {
-  $('tabOn').setAttribute('aria-selected', !off); $('tabOff').setAttribute('aria-selected', off);
-  document.body.classList.toggle('offline', off);
-  $('online').classList.toggle('hidden', off); $('offline').classList.toggle('hidden', !off);
+// devices that were told "Always allow" (internet only, where they keep the same address)
+function saved() {
+  let list = []; try { list = JSON.parse(localStorage.getItem('laptops')) || []; } catch {}
+  $('saved').textContent = '';
+  if (near) return;
+  for (const l of list) {
+    const b = document.createElement('button'); b.textContent = `Connect to ${l.name}`;
+    b.onclick = () => { location.href = `/view#${l.room}`; };
+    $('saved').append(b);
+  }
 }
-$('tabOn').onclick = () => setMode(false);
-$('tabOff').onclick = () => setMode(true);
+async function search() {
+  picked = ''; $('list').textContent = 'Searching…';
+  const found = await (await fetch('/app/peers')).json();
+  $('list').textContent = found.length ? '' : 'No device is sharing nearby yet.';
+  for (const p of found) {
+    const b = document.createElement('button');
+    b.textContent = `${p.name}  (${p.address.split(':')[0]})`;
+    b.onclick = () => {
+      picked = p.address;
+      [...$('list').children].forEach(x => x.classList.toggle('on', x === b));
+      say(`Type the code shown on ${p.name}.`); $('short').focus();
+    };
+    $('list').append(b);
+  }
+  if (found.length === 1) $('list').firstChild.click();
+}
+$('enter').onsubmit = async e => {
+  e.preventDefault();
+  const code = cleanCode($('short').value);
+  if (code.length !== 8) return say('The code has 8 letters and numbers.');
+  const to = near ? $('manual').value.trim() || picked : '';
+  if (near && !to) return say('Pick a device first, or type its address.');
+  if (!(await post('target', to)).ok) return say('That is not an address on this network.');
+  say(near ? 'Connecting…' : 'Connecting… the first time can take a minute.');
+  const { id, key } = await fromCode(code);
+  const ws = new WebSocket(socketURL());
+  let done = false;
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'lookup', id }));
+  ws.onclose = () => { if (!done) say(near ? 'Cannot reach that device. Check both are on the same Wi-Fi or hotspot.' : 'Cannot connect. Check the internet.'); };
+  ws.onmessage = async ev => {
+    done = true;
+    const m = JSON.parse(ev.data);
+    if (m.type !== 'found') return say('That code did not work. Check the code on the other device.');
+    try { const { link } = await unseal(key, 'c', m.box); location.href = `/view#${link}`; } catch { say('That code did not work.'); }
+  };
+};
 function showUpdate() {
   const u = info.update;
   $('version').textContent = `Version ${info.version} · updated ${info.built}`;
-  $('old').style.display = u.required ? '' : 'none';
-  $('main').style.display = u.required ? 'none' : '';
+  $('old').classList.toggle('hidden', !u.required);
+  $('main').classList.toggle('hidden', u.required);
   $('state').textContent = u.message;
   $('update').disabled = u.busy;
   $('update').onclick = () => fetch(`/app/update?key=${info.key}`, { method: 'POST' });
-}
-async function search() {
-  $('list').textContent = 'Searching…';
-  const found = await (await fetch('/app/peers')).json();
-  $('list').textContent = found.length ? '' : 'No computer found yet.';
-  for (const p of found) {
-    const b = document.createElement('button');
-    b.textContent = `${p.name}  ·  ${p.address.split(':')[0]}`;
-    b.onclick = () => use(p.address, '/');
-    $('list').append(b);
-  }
 }
 (async () => {
   info = await (await fetch('/app/info')).json();
   showUpdate();
   setInterval(async () => { try { info = { ...info, ...await (await fetch('/app/info')).json() }; showUpdate(); } catch {} }, 2000);
-  $('addr').textContent = info.addresses.join('\n') || 'Join a Wi-Fi or hotspot, then reopen';
-  $('addr').style.whiteSpace = 'pre-wrap';
-  $('share').onclick = () => use('', `/share#helper=${info.helper}`);
-  $('phone').onclick = () => use('', '/');
-  $('go').onclick = () => $('manual').value.trim() && use($('manual').value.trim(), '/');
+  $('tabNear').onclick = () => choose(true);
+  $('tabAny').onclick = () => choose(false);
+  $('share').onclick = async () => { await post('target', ''); location.href = `/share#helper=${info.helper}`; };
   $('again').onclick = search;
-  $('web').onclick = () => window.open(info.site, '_blank');
-  search();
+  await choose(near);
 })();
 </script>
 </body></html>

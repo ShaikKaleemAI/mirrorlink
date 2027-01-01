@@ -248,11 +248,11 @@ func relay(w http.ResponseWriter, r *http.Request) {
 }
 
 // passes our own window's connection on to the nearby computer
-func proxy(w http.ResponseWriter, r *http.Request, to string) {
-	d := websocket.Dialer{HandshakeTimeout: 6 * time.Second, Proxy: nil}
-	far, _, err := d.Dial("ws://"+to+"/ws", nil)
+func proxy(w http.ResponseWriter, r *http.Request, to string, wait time.Duration) {
+	d := websocket.Dialer{HandshakeTimeout: wait}
+	far, _, err := d.Dial(to, nil)
 	if err != nil {
-		http.Error(w, "that computer cannot be reached", 502)
+		http.Error(w, "that device cannot be reached", 502)
 		return
 	}
 	near, err := upgrade.Upgrade(w, r, nil)

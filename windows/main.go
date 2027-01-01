@@ -1,5 +1,5 @@
-// MirrorLink Offline: the MirrorLink website, its relay and the control helper in one program.
-// Nothing leaves the local network. Pages are only ever shown to this computer; other devices get the relay alone.
+// MirrorLink for Windows: the screens, the relay and the control helper in one program.
+// In "Nearby" mode nothing leaves the local network. Pages are only ever shown to this computer; other devices get the relay alone.
 package main
 
 import (
@@ -22,9 +22,9 @@ import (
 var web embed.FS
 
 var pages = map[string][2]string{
-	"/": {"home.html", "text/html"}, "/share": {"index.html", "text/html"}, "/view": {"view.html", "text/html"},
+	"/share": {"index.html", "text/html"}, "/view": {"view.html", "text/html"},
 	"/app": {"app.html", "text/html"}, "/style.css": {"style.css", "text/css"}, "/secure.js": {"secure.js", "text/javascript"},
-	"/jsqr.js": {"jsqr.js", "text/javascript"}, "/qr.js": {"qr.js", "text/javascript"},
+	"/qr.js": {"qr.js", "text/javascript"},
 }
 
 var (
@@ -34,6 +34,7 @@ var (
 
 	targetMu sync.Mutex
 	target   string // "" = this computer, otherwise host:port of the nearby computer we are connecting to
+	anywhere bool   // true = over the internet, through the website's relay; false = nearby only
 	appKey   = random(16)
 	code     = random(4)
 )
@@ -59,6 +60,24 @@ func local(r *http.Request) bool {
 func sameOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	return o == "http://localhost:"+strconv.Itoa(*port) || o == "http://127.0.0.1:"+strconv.Itoa(*port)
+}
+
+func isAnywhere() bool { targetMu.Lock(); defer targetMu.Unlock(); return anywhere }
+
+// the website's relay settings, plus the address that links and QR codes must carry
+func siteConfig() map[string]any {
+	c := map[string]any{}
+	client := http.Client{Timeout: time.Minute} // a sleeping free server takes a while to wake
+	if r, err := client.Get(site + "/config"); err == nil {
+		defer r.Body.Close()
+		json.NewDecoder(r.Body).Decode(&c)
+	}
+	if c["ice"] == nil {
+		c = map[string]any{"ice": []any{}, "turn": "off", "max": maxViewers}
+	}
+	c["base"] = site
+	c["app"] = true
+	return c
 }
 
 func answer(w http.ResponseWriter, v any) {
@@ -99,15 +118,27 @@ func handler(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "forbidden", 403)
 				return
 			}
+			if isAnywhere() {
+				proxy(w, r, "ws"+strings.TrimPrefix(site, "http")+"/ws", time.Minute)
+				return
+			}
 			if t := getTarget(); t != "" {
-				proxy(w, r, t)
+				proxy(w, r, "ws://"+t+"/ws", 6*time.Second)
 				return
 			}
 		}
 		relay(w, r)
 		return
 	case "/config":
-		answer(w, map[string]any{"ice": []any{}, "turn": "off", "max": maxViewers})
+		if local(r) && isAnywhere() {
+			answer(w, siteConfig())
+			return
+		}
+		c := map[string]any{"ice": []any{}, "turn": "ready", "max": maxViewers, "app": true, "nearby": true}
+		if a := addresses(); local(r) && len(a) > 0 {
+			c["base"] = "http://" + a[0]
+		}
+		answer(w, c)
 		return
 	}
 	if !local(r) {
@@ -118,7 +149,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	case "/app/info":
 		host, _ := os.Hostname()
 		answer(w, map[string]any{"name": host, "addresses": addresses(), "key": appKey, "helper": code,
-			"version": version, "built": built, "site": site, "update": updateState()})
+			"version": version, "built": built, "anywhere": isAnywhere(), "update": updateState()})
 	case "/app/update":
 		if r.Method != "POST" || !sameOrigin(r) || r.URL.Query().Get("key") != appKey {
 			http.Error(w, "forbidden", 403)
@@ -126,6 +157,15 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		}
 		go checkForUpdate()
 		answer(w, updateState())
+	case "/app/mode":
+		if r.Method != "POST" || !sameOrigin(r) || r.URL.Query().Get("key") != appKey {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		targetMu.Lock()
+		anywhere = r.URL.Query().Get("to") == "anywhere"
+		targetMu.Unlock()
+		answer(w, map[string]bool{"anywhere": isAnywhere()})
 	case "/app/peers":
 		answer(w, discover(1200*time.Millisecond))
 	case "/app/target":
@@ -150,7 +190,11 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		targetMu.Unlock()
 		answer(w, map[string]string{"to": t})
 	default:
-		if outdated() && (path == "/" || path == "/share" || path == "/view") {
+		if outdated() && (path == "/share" || path == "/view") {
+			http.Redirect(w, r, "/app", http.StatusFound)
+			return
+		}
+		if path == "/" {
 			http.Redirect(w, r, "/app", http.StatusFound)
 			return
 		}
@@ -203,7 +247,13 @@ func main() {
 		fmt.Println("  Address for phones:", a)
 	}
 	if !*noWindow {
-		go openWindow(home)
+		// closing the app's window closes the app
+		go func() {
+			start := time.Now()
+			if openWindow(home) && time.Since(start) > 5*time.Second {
+				os.Exit(0)
+			}
+		}()
 	}
 	fmt.Println(http.Serve(l, http.HandlerFunc(handler)))
 }

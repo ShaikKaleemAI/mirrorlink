@@ -21,7 +21,9 @@ cp -r res "$OUT/res"
 BUILT=$(TZ=Asia/Kolkata date '+%-d %b %Y, %H:%M IST')
 printf '<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="site">%s</string><string name="built">%s</string></resources>\n' "$SITE" "$BUILT" > "$OUT/res/values/site.xml"
 aapt2 compile --dir "$OUT/res" -o "$OUT/res.zip"
-link() { aapt2 link -o "$1" -I "$RES" --manifest "$2" --min-sdk-version 24 --target-sdk-version 34 "${@:3}" "$OUT/res.zip"; }
+# the viewer page, so that "Nearby" works with no internet
+mkdir -p "$OUT/assets" && cp ../public/view.html ../public/style.css ../public/secure.js "$OUT/assets/"
+link() { aapt2 link -o "$1" -A "$OUT/assets" -I "$RES" --manifest "$2" --min-sdk-version 24 --target-sdk-version 34 "${@:3}" "$OUT/res.zip"; }
 link "$OUT/control.apk" AndroidManifest.xml --java "$OUT/gen"
 # the standard edition leaves out the accessibility service, so Play Protect lets it install from a download
 sed '/control:start/,/control:end/d' AndroidManifest.xml > "$OUT/AndroidManifest.xml"

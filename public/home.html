@@ -20,10 +20,10 @@ footer{font-size:13px;color:var(--mute)}
 <main>
   <header><h1>MirrorLink</h1><p class="mute">See, share and control screens between your own devices.</p></header>
   <div class="seg" id="mode" role="tablist" aria-label="Connection type">
-    <button type="button" role="tab" id="tabOn" aria-selected="true">Online</button>
-    <button type="button" role="tab" id="tabOff" aria-selected="false">Offline</button>
+    <button type="button" role="tab" id="tabOff" aria-selected="false">Nearby</button>
+    <button type="button" role="tab" id="tabOn" aria-selected="true">Anywhere</button>
   </div>
-  <p class="mute" id="about">Online works anywhere. Both devices need internet.</p>
+  <p class="mute" id="about">Uses the internet. The two devices can be anywhere.</p>
 
   <section class="panel" id="online">
     <div id="mine"></div>
@@ -49,19 +49,20 @@ footer{font-size:13px;color:var(--mute)}
 
   <section class="panel hidden" id="offline">
     <section class="card">
-      <h3>Use without internet</h3>
-      <p class="mute">Put both devices on the same Wi-Fi or phone hotspot. Offline needs the apps, so install them while you still have internet.</p>
-      <a class="btn" href="/MirrorLink-Offline-Setup.exe" download>Download for Windows</a>
+      <h3>Get the app</h3>
+      <p class="mute">Nearby needs no internet. It works through the app, so install it on both devices once.</p>
+      <a class="btn" href="/MirrorLink-Setup.exe" download>Download for Windows</a>
       <a class="btn second" href="/MirrorLink-control.apk" download>Download for Android</a>
     </section>
     <section class="card">
       <h3>Then connect</h3>
       <ol>
-        <li>Open MirrorLink Offline on the computer.</li>
-        <li>On the other computer, pick it from the list and type its code.</li>
-        <li>To show a phone on a computer, open the phone app, choose <b>Offline</b> and enter the address the computer shows.</li>
+        <li>Put both devices on the same Wi-Fi, or turn on a hotspot on one and join it with the other.</li>
+        <li>On the device to be seen, open MirrorLink, choose <b>Nearby</b> and share the screen.</li>
+        <li>On the other device, choose <b>Nearby</b>, pick the sharing device from the list and type its code.</li>
+        <li>Approve the request on the sharing device.</li>
       </ol>
-      <p class="mute">Offline, a phone can be shared to a computer. Viewing on a phone needs Online.</p>
+      <p class="mute">Works phone to phone, phone to computer, computer to phone and computer to computer.</p>
     </section>
   </section>
 
@@ -184,13 +185,12 @@ function setMode(off) {
   $('tabOn').setAttribute('aria-selected', !off); $('tabOff').setAttribute('aria-selected', off);
   document.body.classList.toggle('offline', off);
   $('online').classList.toggle('hidden', off); $('offline').classList.toggle('hidden', !off);
-  $('about').textContent = off ? 'Offline works on your own Wi-Fi or hotspot, with no internet.' : 'Online works anywhere. Both devices need internet.';
+  $('about').textContent = off ? 'No internet needed. Both devices on the same Wi-Fi or hotspot.' : 'Uses the internet. The two devices can be anywhere.';
   if (off) { stop(); $('start').classList.remove('hidden'); }
 }
 $('tabOn').onclick = () => setMode(false);
 $('tabOff').onclick = () => setMode(true);
-// the apps have their own Online / Offline choice
-if (location.port === '47800') { $('mode').classList.add('hidden'); document.body.classList.add('offline'); $('about').textContent = 'Offline: connecting over your own Wi-Fi or hotspot.'; }
+// the apps have their own Nearby / Anywhere choice
 if (/MirrorLinkApp/.test(navigator.userAgent)) { $('mode').classList.add('hidden'); $('about').classList.add('hidden'); }
 $('show').onclick = () => {
   const ua = navigator.userAgent;

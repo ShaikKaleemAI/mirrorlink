@@ -33,7 +33,9 @@ public class MainActivity extends Activity {
     private static final int BG = 0xfff3f5f9, CARD = 0xffffffff, TEXT = 0xff162034, MUTE = 0xff55617a, LINE = 0xffdce2ec,
             SOFT = 0xffe8edf5, ACCENT = 0xff1d5fd1, GREEN = 0xff0b7a5c, RED = 0xffbf2638, SECOND = 0;
     private Button tabOn, tabOff;
-    private LinearLayout away, tabs;
+    private LinearLayout tabs, find, found;
+    private TextView hintLine, how;
+    private boolean searching;
     private EditText address;
     private String installedFrom; // the website this app was downloaded from
     private Button start, stop, control;
@@ -43,7 +45,6 @@ public class MainActivity extends Activity {
     private TextView code, status, controlNote;
     private Switch allow;
     private Updater updater;
-    private Button offline;
     private String drawn = "", savedShown = null, peersShown = null;
     private AlertDialog dialog;
     private String dialogFor = "";
@@ -61,20 +62,27 @@ public class MainActivity extends Activity {
         tabs = new LinearLayout(this);
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
         tabs.setBackground(shape(SOFT, dp(12), 0));
-        tabOn = button("Online", SECOND);
-        tabOff = button("Offline", SECOND);
-        tabs.addView(tabOn, new LinearLayout.LayoutParams(0, -2, 1));
+        tabOff = button("Nearby", SECOND);
+        tabOn = button("Anywhere", SECOND);
         tabs.addView(tabOff, new LinearLayout.LayoutParams(0, -2, 1));
-        tabOn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goOnline(); } });
-        tabOff.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (!isOffline()) nearby(); } });
+        tabs.addView(tabOn, new LinearLayout.LayoutParams(0, -2, 1));
+        tabOn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { choose(false); } });
+        tabOff.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { choose(true); } });
         root.addView(tabs, spaced());
+        hintLine = label("", 14, MUTE, false);
+        root.addView(hintLine, spaced());
 
-        away = card(root);
-        away.addView(label("Offline: share this phone to a computer", 17, TEXT, true));
-        away.addView(label("No internet needed. Put the phone and the computer on the same Wi-Fi or hotspot, and open MirrorLink Offline on the computer. To view another screen on this phone, choose Online.", 14, MUTE, false), spaced());
-        offline = button("", SECOND);
-        offline.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { nearby(); } });
-        away.addView(offline, spaced());
+        find = card(root);
+        find.addView(label("View another device", 17, TEXT, true));
+        find.addView(label("On the other device, choose Nearby and share. It appears here.", 14, MUTE, false));
+        found = column();
+        find.addView(found, spaced());
+        Button again = button("Search again", SECOND);
+        again.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { search(); } });
+        find.addView(again, spaced());
+        Button typeAddress = button("Not listed? Type its address", SECOND);
+        typeAddress.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connectTo("Connect to a device", null); } });
+        find.addView(typeAddress, spaced());
 
         watch = card(root);
         watch.addView(label("View another screen", 17, TEXT, true));
@@ -142,7 +150,7 @@ public class MainActivity extends Activity {
         code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         code.setGravity(Gravity.CENTER);
         live.addView(code);
-        TextView how = label("Scan the QR code, or open the website on the other device and type this code.", 13, MUTE, false);
+        how = label("", 13, MUTE, false);
         how.setGravity(Gravity.CENTER);
         live.addView(how);
         peers = column();
@@ -187,7 +195,14 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(BG);
         scroll.addView(root);
         setContentView(scroll);
-        showNearby();
+        // an earlier version kept a computer's address in place of the website
+        if (!prefs().getString("nearby", "").isEmpty()) {
+            String back = prefs().getString("online", "");
+            if (back.isEmpty()) back = installedFrom == null ? getString(R.string.site) : installedFrom;
+            prefs().edit().remove("nearby").putString("site", back).apply();
+            address.setText(back);
+        }
+        showMode();
         link(getIntent());
     }
 
@@ -250,15 +265,22 @@ public class MainActivity extends Activity {
         return site;
     }
 
-    /* ---- without internet: a computer on the same Wi-Fi or hotspot takes the website's place ---- */
-    private boolean isOffline() { return !prefs().getString("nearby", "").isEmpty(); }
+    /* ---- Nearby: no internet, devices on the same Wi-Fi or hotspot ---- */
+    private boolean isNearby() { return !"anywhere".equals(prefs().getString("mode", "nearby")); }
 
-    private void showNearby() {
-        boolean off = isOffline();
-        offline.setText("Computer: " + prefs().getString("nearby", "") + "  (change)");
-        tab(tabOn, !off, ACCENT);
-        tab(tabOff, off, GREEN);
-        tint(start, off ? GREEN : ACCENT);
+    private void choose(boolean nearby) {
+        prefs().edit().putString("mode", nearby ? "nearby" : "anywhere").apply();
+        showMode();
+        if (nearby) search();
+    }
+
+    private void showMode() {
+        boolean near = isNearby();
+        tab(tabOff, near, GREEN);
+        tab(tabOn, !near, ACCENT);
+        tint(start, near ? GREEN : ACCENT);
+        hintLine.setText(near ? "No internet needed. Both devices on the same Wi-Fi or hotspot."
+                : "Uses the internet. The two devices can be anywhere.");
         render();
     }
 
@@ -268,54 +290,88 @@ public class MainActivity extends Activity {
         b.setSelected(chosen);
     }
 
-    private void goOnline() {
-        if (!isOffline()) return;
-        String back = prefs().getString("online", "");
-        if (back.isEmpty()) back = installedFrom == null ? getString(R.string.site) : installedFrom;
-        prefs().edit().remove("nearby").putString("site", back).apply();
-        address.setText(back);
-        showNearby();
+    private Local local() throws java.io.IOException { return Local.start(WebActivity.pages(this)); }
+
+    private void search() {
+        if (searching || !isNearby()) return;
+        searching = true;
+        found.removeAllViews();
+        found.addView(label("Searching…", 14, MUTE, false));
+        new Thread("search") { public void run() {
+            java.util.List<String[]> list;
+            try { list = local().discover(1500); } catch (Exception e) { list = new java.util.ArrayList<>(); }
+            final java.util.List<String[]> result = list;
+            runOnUiThread(new Runnable() { public void run() {
+                searching = false;
+                found.removeAllViews();
+                if (result.isEmpty()) found.addView(label("No device is sharing nearby yet.", 14, MUTE, false));
+                for (final String[] d : result) {
+                    Button b = button(d[0], GREEN);
+                    b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connectTo(d[0], d[1]); } });
+                    found.addView(b, spaced());
+                }
+            } });
+        } }.start();
     }
 
-    private void nearby() {
-        final EditText box = new EditText(this);
-        box.setHint("192.168.43.20:47800");
-        box.setSingleLine(true);
-        box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        box.setText(prefs().getString("nearby", ""));
-        new AlertDialog.Builder(this).setTitle("Computer's address")
-                .setMessage("Open MirrorLink Offline on the computer. Type the address it shows. Both must be on the same Wi-Fi or hotspot.")
-                .setView(box)
-                .setPositiveButton("Use it", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
-                    String to = box.getText().toString().trim().replace("http://", "");
-                    if (to.isEmpty()) return;
-                    if (to.indexOf(':') < 0) to += ":47800";
+    /** asks for the code shown on the other device (and its address if it was not found) */
+    private void connectTo(String title, final String known) {
+        LinearLayout box = column();
+        box.setPadding(dp(20), 0, dp(20), 0);
+        final EditText where = new EditText(this);
+        where.setHint("Its address, e.g. 192.168.43.20");
+        where.setSingleLine(true);
+        where.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        if (known == null) box.addView(where);
+        final EditText secret = new EditText(this);
+        secret.setHint("Code, e.g. ABCD-2345");
+        secret.setSingleLine(true);
+        secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        box.addView(secret);
+        new AlertDialog.Builder(this).setTitle(title).setMessage("Type the code shown on that device.").setView(box)
+                .setPositiveButton("Connect", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    String to = known != null ? known : where.getText().toString().trim().replace("http://", "");
+                    if (to.indexOf(':') < 0) to += ":" + Local.PORT;
+                    String c = secret.getText().toString().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
                     // only addresses of a local network, since this connection is not over https
-                    if (!to.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254)\\.\\d+\\.\\d+:\\d{1,5}")) {
-                        Toast.makeText(MainActivity.this, "That is not an address on a local network", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    SharedPreferences.Editor e = prefs().edit();
-                    if (prefs().getString("nearby", "").isEmpty()) e.putString("online", address.getText().toString());
-                    e.putString("nearby", to).putString("site", "http://" + to).apply();
-                    address.setText("http://" + to);
-                    showNearby();
+                    if (!to.matches("(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254)\\.\\d+\\.\\d+:\\d{1,5}"))
+                        say("That is not an address on a local network");
+                    else if (c.length() != 8) say("The code has 8 letters and numbers");
+                    else open(to, c);
                 } })
                 .setNegativeButton("Cancel", null).show();
     }
 
+    private void say(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+
+    private void open(final String to, final String c) {
+        say("Connecting…");
+        new Thread("join") { public void run() {
+            String link = null, problem = null;
+            try {
+                link = Local.lookup(to, c);
+                if (link == null) problem = "That code did not work. Check the code on the other device.";
+                else local().target = to;
+            } catch (Exception e) { problem = "Cannot reach that device. Check both are on the same Wi-Fi or hotspot."; }
+            final String ready = link, wrong = problem;
+            runOnUiThread(new Runnable() { public void run() {
+                if (wrong != null) say(wrong);
+                else startActivity(new Intent(MainActivity.this, WebActivity.class)
+                        .putExtra("url", "http://127.0.0.1:" + Local.PORT + "/view#" + ready));
+            } });
+        } }.start();
+    }
+
     private void browse(String path) {
-        if (!prefs().getString("nearby", "").isEmpty()) {
-            Toast.makeText(this, "Viewing on this phone needs internet. Choose Online at the top.", Toast.LENGTH_LONG).show();
-            return;
-        }
         String site = site();
         if (site != null) startActivity(new Intent(this, WebActivity.class).putExtra("url", site + path));
     }
 
     private void toggle() {
         if (ShareService.instance != null) { stopService(new Intent(this, ShareService.class)); return; }
-        if (site() == null) return;
+        if (isNearby()) {
+            if (Local.addresses().isEmpty()) { say("Join a Wi-Fi, or turn on your hotspot, then try again."); return; }
+        } else if (site() == null) return;
         java.util.List<String> want = new java.util.ArrayList<>();
         if (Build.VERSION.SDK_INT >= 29 && prefs().getBoolean("sound", true)
                 && checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED)
@@ -345,7 +401,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request != 1 || result != RESULT_OK || data == null) return;
-        Intent i = new Intent(this, ShareService.class).setAction("start").putExtra("permission", data).putExtra("site", prefs().getString("site", ""));
+        Intent i = new Intent(this, ShareService.class).setAction("start").putExtra("permission", data).putExtra("site", isNearby() ? "nearby" : prefs().getString("site", ""));
         if (Build.VERSION.SDK_INT >= 26) {
             try { Context.class.getMethod("startForegroundService", Intent.class).invoke(this, i); }
             catch (Exception e) { startService(i); }
@@ -358,13 +414,14 @@ public class MainActivity extends Activity {
         ShareService.onChange = r;
         render();
         updater.check(home());
+        if (!updater.outdated() && ShareService.instance == null) search();
         if (!updater.outdated()) askForControl();
     }
 
     /** the website this app updates itself from, also while it is using a nearby computer */
     private String home() {
         if (installedFrom != null) return installedFrom;
-        String online = prefs().getString("nearby", "").isEmpty() ? prefs().getString("site", "") : prefs().getString("online", "");
+        String online = prefs().getString("site", "");
         return online == null || online.isEmpty() ? clean(getString(R.string.site)) : clean(online);
     }
 
@@ -406,10 +463,12 @@ public class MainActivity extends Activity {
         Host host = s == null ? null : s.host();
         boolean on = host != null;
         stop.setVisibility(on ? View.VISIBLE : View.GONE);
-        watch.setVisibility(on || isOffline() ? View.GONE : View.VISIBLE);
-        away.setVisibility(on || !isOffline() ? View.GONE : View.VISIBLE);
+        boolean near = isNearby();
+        watch.setVisibility(on || near ? View.GONE : View.VISIBLE);
+        find.setVisibility(on || !near ? View.GONE : View.VISIBLE);
         tabs.setVisibility(on ? View.GONE : View.VISIBLE);
-        place.setVisibility(on || isOffline() || installedFrom != null ? View.GONE : View.VISIBLE);
+        hintLine.setVisibility(on ? View.GONE : View.VISIBLE);
+        place.setVisibility(on || near || installedFrom != null ? View.GONE : View.VISIBLE);
         setup.setVisibility(on ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);
@@ -435,11 +494,16 @@ public class MainActivity extends Activity {
         }
         final Host h = host;
         Host.View v = host.view();
-        status.setText(v.online ? v.peers.isEmpty() ? "Ready to connect" : "Sharing" : "Connecting to your website… the first time can take a minute");
-        qr.setVisibility(v.link.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean local = v.link.startsWith("http://");
+        status.setText(v.online ? v.peers.isEmpty() ? "Ready to connect" : "Sharing" : near ? "Starting…" : "Connecting to your website… the first time can take a minute");
+        how.setText(near ? "On the other device, open MirrorLink, choose Nearby, pick this phone and type this code."
+                + (local ? "\n\nAddress, if it is not listed: " + Local.addresses().toString().replaceAll("[\\[\\]]", "") : "")
+                : "Scan the QR code, or open MirrorLink on the other device and type this code.");
+        // nearby devices connect with the code; a QR is for the internet way
+        qr.setVisibility(v.link.isEmpty() || near ? View.GONE : View.VISIBLE);
         code.setText(v.shortCode);
         if (!v.link.equals(drawn) && !v.link.isEmpty()) qr.setImageBitmap(picture(drawn = v.link));
-        brightness(!v.link.isEmpty() && v.peers.isEmpty()); // a bright screen is much easier for a camera to read
+        brightness(!near && !v.link.isEmpty() && v.peers.isEmpty()); // a bright screen is much easier for a camera to read
 
         StringBuilder key = new StringBuilder();
         for (String[] p : v.peers) key.append(p[0]).append(p[1]).append(p[2]);

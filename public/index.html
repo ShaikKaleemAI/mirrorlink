@@ -139,7 +139,7 @@ function connect() {
   ws.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.warn); };
 }
 async function handle(m) {
-  if (m.type === 'ready') { $('status').textContent = '● Online'; await newQR(); }
+  if (m.type === 'ready') { $('status').textContent = '● Ready'; await newQR(); }
   if (m.type === 'join') await join(m);
   if (m.type === 'left') {
     // losing the server link does not end a stream that is still working
@@ -187,7 +187,7 @@ async function newQR() {
   const q = { kid: randomHex(8), raw: randomHex(32), made: Date.now() };
   q.key = await importKey(q.raw);
   qrKeys = [q, ...qrKeys].slice(0, 2); // the previous code stays valid for one more round
-  const url = `${location.origin}/view#${room}.${q.kid}.${q.raw}`;
+  const url = `${cfg.base || location.origin}/view#${room}.${q.kid}.${q.raw}`;
   const code = qrcode(0, 'M'); code.addData(url); code.make();
   $('qr').innerHTML = code.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   $('link').textContent = url;
@@ -524,9 +524,30 @@ tabs.onmessage = e => {
 if (given) tabs.postMessage('anyone?');
 if (known) { sessionStorage.setItem('pin', known); pair(known); }
 
+// inside the MirrorLink Windows app: control is built in, so there is nothing to download
+function inApp() {
+  const home = document.createElement('a'); home.href = '/app'; home.textContent = '‹ Home';
+  home.onclick = e => { if ((stream || paused) && !confirm('Going back stops sharing. Go back?')) e.preventDefault(); };
+  document.querySelector('header').prepend(home);
+  document.querySelector('main > details').classList.add('hidden');
+  openWizard = () => {
+    wizard('Control could not start', 'Close MirrorLink completely, then open it again. If it still happens, restart the computer.');
+    $('start').classList.add('hidden'); $('download').classList.add('hidden'); $('later').textContent = 'OK';
+    if (!$('wizard').open) $('wizard').showModal();
+  };
+  $('openSetup').onclick = () => openWizard();
+  const title = document.querySelector('#qr').parentElement.querySelector('h3');
+  if (!cfg.nearby) return void (title.textContent = 'Connect a device');
+  title.textContent = 'Your code';
+  $('qr').classList.add('hidden'); $('link').parentElement.classList.add('hidden');
+  $('short').previousElementSibling.textContent = 'On the other device, open MirrorLink, choose Nearby, pick this computer and type:';
+  const at = document.createElement('p'); at.className = 'mute';
+  at.textContent = cfg.base ? `Address, if it is not listed: ${cfg.base.slice(7).split(':')[0]}` : 'Join a Wi-Fi or hotspot, then open this page again.';
+  $('short').after(at);
+}
 fetch('/config').then(r => r.json()).then(c => {
   if (spare) return;
-  cfg = c; identify().then(() => { connect(); renderSaved(); });
+  cfg = c; if (c.app) inApp(); identify().then(() => { connect(); renderSaved(); });
   $('relay').textContent = { error: '⚠ Relay key rejected or unreachable. Check the TURN settings.' }[c.turn] || '';
 });
 setInterval(() => fetch('/config').then(r => r.json()).then(c => (cfg = c)).catch(() => {}), 3600e3);

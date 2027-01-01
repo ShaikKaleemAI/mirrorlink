@@ -111,14 +111,14 @@ func checkForUpdate() {
 	os.MkdirAll(filepath.Dir(requiredFile()), 0o700)
 	os.WriteFile(requiredFile(), []byte(strconv.Itoa(w.Code)), 0o600)
 	setUpdate(true, "Downloading the new version…")
-	setup, err := fetch(site+"/MirrorLink-Offline-Setup.exe", 200<<20)
+	setup, err := fetch(site+"/MirrorLink-Setup.exe", 200<<20)
 	sum := sha256.Sum256(setup)
 	if err != nil || hex.EncodeToString(sum[:]) != w.SHA256 {
 		setUpdate(true, "The update could not be downloaded. Check the internet and choose Update now.")
 		return
 	}
 	dir, err := os.MkdirTemp("", "mirrorlink-update")
-	path := filepath.Join(dir, "MirrorLink-Offline-Setup.exe")
+	path := filepath.Join(dir, "MirrorLink-Setup.exe")
 	if err == nil {
 		err = os.WriteFile(path, setup, 0o700)
 	}

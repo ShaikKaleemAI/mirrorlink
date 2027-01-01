@@ -196,7 +196,7 @@ async function connect() {
       forgetLaptop(); return end('This laptop removed your device.');
     }
     if (m.type === 'full') return end('Too many devices are connected.');
-    if (m.type === 'away') return alive() ? null : resume ? lost() : end('The laptop is not online.');
+    if (m.type === 'away') return alive() ? null : resume ? lost() : end('The other device is not sharing right now.');
     if (m.type !== 'signal' || m.box.kid !== kid) return;
     const d = await unseal(key, 'h', m.box);
     if (d.sid !== sid) return;

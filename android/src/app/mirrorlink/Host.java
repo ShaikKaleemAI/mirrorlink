@@ -59,6 +59,8 @@ final class Host implements Ws.Listener {
     private long made;
     private int attempt;
     private volatile View view = new View();
+    /** set when links must show another address than the one this side connects to */
+    volatile String base;
 
     Host(String siteUrl, Device d) {
         site = siteUrl.replaceAll("/+$", "");
@@ -155,7 +157,7 @@ final class Host implements Ws.Listener {
         qrKeys.add(0, new String[] { kid, raw });
         while (qrKeys.size() > 2) qrKeys.remove(2);
         made = System.currentTimeMillis();
-        link = site + "/view#" + room + "." + kid + "." + raw;
+        link = (base != null ? base : site) + "/view#" + room + "." + kid + "." + raw;
         shortCode = "";
         publish();
         final String typed = Crypto.shortCode(), target = kid, secret = raw;

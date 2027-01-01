@@ -27,6 +27,7 @@ public class ShareService extends Service implements Host.Device {
     private RtcPeer.Screen screen;
     private Host host;
     private PowerManager.WakeLock awake;
+    private android.net.wifi.WifiManager.MulticastLock listen;
 
     Host host() { return host; }
 
@@ -72,14 +73,33 @@ public class ShareService extends Service implements Host.Device {
             stopSelf();
             return;
         }
-        host = new Host(site, this);
+        // "nearby": this phone is its own relay, no internet involved
+        boolean nearby = "nearby".equals(site);
+        String server = site;
+        if (nearby) {
+            try {
+                Local local = Local.start(WebActivity.pages(this));
+                local.name = Build.MODEL;
+                local.sharing = true;
+            } catch (java.io.IOException e) {
+                android.util.Log.e("MirrorLink", "nearby", e);
+                android.widget.Toast.makeText(this, "Nearby sharing could not start. Close MirrorLink and open it again.", 1).show();
+                stopSelf();
+                return;
+            }
+            server = "http://127.0.0.1:" + Local.PORT;
+            listen = ((android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createMulticastLock("mirrorlink");
+            listen.acquire(); // so that others can find this phone
+        }
+        host = new Host(server, this);
+        if (nearby && !Local.addresses().isEmpty()) host.base = "http://" + Local.addresses().get(0) + ":" + Local.PORT;
         awake = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mirrorlink:share");
         awake.acquire();
         ControlService.onChange = new Runnable() { public void run() {
             if (host != null) host.controlChanged();
             changed();
         } };
-        loadIce(site);
+        if (!nearby) loadIce(site);
         displays().registerDisplayListener(turned, main);
     }
 
@@ -120,6 +140,7 @@ public class ShareService extends Service implements Host.Device {
     @Override public void onDestroy() {
         instance = null;
         ControlService.onChange = null;
+        if (listen != null && listen.isHeld()) listen.release();
         displays().unregisterDisplayListener(turned);
         main.removeCallbacks(resize);
         final RtcPeer.Screen s = screen;
@@ -128,7 +149,11 @@ public class ShareService extends Service implements Host.Device {
             host.stop();
             host = null;
             // give viewers a moment to hear that sharing stopped
-            main.postDelayed(new Runnable() { public void run() { if (s != null) s.close(); } }, 900);
+            main.postDelayed(new Runnable() { public void run() {
+                if (s != null) s.close();
+                // the goodbye has gone out; close the door to other devices
+                if (instance == null) Local.stopSharing();
+            } }, 900);
         } else if (s != null) s.close();
         if (awake != null && awake.isHeld()) awake.release();
         manager().cancel(2);

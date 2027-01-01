@@ -1,6 +1,6 @@
 Unicode true
-Name "MirrorLink Offline"
-OutFile "dist\MirrorLink-Offline-Setup.exe"
+Name "MirrorLink"
+OutFile "dist\MirrorLink-Setup.exe"
 InstallDir "$PROGRAMFILES64\MirrorLink Offline"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -33,12 +33,15 @@ Section
   File "dist\MirrorLink.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   SetShellVarContext all
-  CreateShortcut "$SMPROGRAMS\MirrorLink Offline.lnk" "$INSTDIR\MirrorLink.exe"
-  CreateShortcut "$DESKTOP\MirrorLink Offline.lnk" "$INSTDIR\MirrorLink.exe"
+  ; shortcuts from earlier versions
+  Delete "$SMPROGRAMS\MirrorLink Offline.lnk"
+  Delete "$DESKTOP\MirrorLink Offline.lnk"
+  CreateShortcut "$SMPROGRAMS\MirrorLink.lnk" "$INSTDIR\MirrorLink.exe"
+  CreateShortcut "$DESKTOP\MirrorLink.lnk" "$INSTDIR\MirrorLink.exe"
   ; let devices on the same local network reach it, and nothing from farther away
   nsExec::Exec 'netsh advfirewall firewall delete rule name="MirrorLink Offline"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="MirrorLink Offline" dir=in action=allow program="$INSTDIR\MirrorLink.exe" enable=yes profile=any remoteip=localsubnet'
-  WriteRegStr HKLM "${KEY}" "DisplayName" "MirrorLink Offline"
+  WriteRegStr HKLM "${KEY}" "DisplayName" "MirrorLink"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VERSION}"
 SectionEnd
@@ -47,8 +50,8 @@ Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM MirrorLink.exe'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="MirrorLink Offline"'
   SetShellVarContext all
-  Delete "$SMPROGRAMS\MirrorLink Offline.lnk"
-  Delete "$DESKTOP\MirrorLink Offline.lnk"
+  Delete "$SMPROGRAMS\MirrorLink.lnk"
+  Delete "$DESKTOP\MirrorLink.lnk"
   Delete "$INSTDIR\MirrorLink.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

@@ -250,15 +250,30 @@ func install(path string) error {
 	return nil
 }
 
-// a window of its own without address bar, using the Edge that Windows already has (or Chrome)
-func openWindow(url string) {
+// a window of its own without address bar, drawn by the Edge engine that Windows already has (or Chrome).
+// It has its own profile, so closing it ends its process; returns when that happens.
+func openWindow(url string) bool {
+	profile := filepath.Join(os.Getenv("LocalAppData"), "MirrorLink", "window")
 	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LocalAppData")} {
 		for _, exe := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`} {
 			p := filepath.Join(base, exe)
-			if _, err := os.Stat(p); base != "" && err == nil && exec.Command(p, "--app="+url).Start() == nil {
-				return
+			if _, err := os.Stat(p); base == "" || err != nil {
+				continue
+			}
+			cmd := exec.Command(p, "--app="+url, "--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
+				"--disable-background-mode", "--window-size=1100,820",
+				// nearby devices must be told this computer's real address, or they cannot find it without internet
+				"--disable-features=WebRtcHideLocalIpsWithMdns")
+			if cmd.Start() == nil {
+				cmd.Wait()
+				return true
 			}
 		}
 	}
-	exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	// never fall back to the web browser: say what is missing instead
+	title, _ := syscall.UTF16PtrFromString("MirrorLink")
+	text, _ := syscall.UTF16PtrFromString("MirrorLink needs Microsoft Edge to show its window. Edge comes with Windows 10 and 11. Install or repair it, then open MirrorLink again.")
+	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x30)
+	os.Exit(1)
+	return false
 }

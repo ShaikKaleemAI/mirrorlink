@@ -19,6 +19,19 @@ public class WebActivity extends Activity {
     private ValueCallback<Uri[]> photo;
     private Uri home;
 
+    /** the viewer page packed inside the app, for "Nearby" */
+    static Local.Pages pages(android.content.Context c) {
+        final android.content.res.AssetManager assets = c.getApplicationContext().getAssets();
+        return new Local.Pages() { public byte[] get(String name) throws java.io.IOException {
+            java.io.InputStream in = assets.open(name);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            in.close();
+            return out.toByteArray();
+        } };
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         home = Uri.parse(getIntent().getStringExtra("url"));
@@ -38,6 +51,8 @@ public class WebActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { bars(); }
             // only your own website opens in here
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                // "Connect to another screen" in a nearby view goes back to the app's own screen
+                if ("127.0.0.1".equals(r.getUrl().getHost()) && "/".equals(r.getUrl().getPath())) { finish(); return true; }
                 if (ours(r.getUrl())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception ignored) { }
                 return true;
