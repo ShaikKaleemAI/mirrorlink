@@ -27,6 +27,8 @@ var update struct {
 	latest  int
 	busy    bool
 	message string
+	note    string    // the answer to "is there anything newer?"
+	checked time.Time // when we last asked
 }
 
 func current() int { n, _ := strconv.Atoi(build); return n }
@@ -50,7 +52,23 @@ func updateState() map[string]any {
 	required := outdated()
 	update.Lock()
 	defer update.Unlock()
-	return map[string]any{"required": required, "busy": update.busy, "message": update.message}
+	return map[string]any{"required": required, "busy": update.busy, "message": update.message, "note": update.note}
+}
+
+func setNote(note string) {
+	update.Lock()
+	update.note = note
+	update.Unlock()
+}
+
+// called while the window is open, so a new release is noticed within minutes and not only at the next start
+func checkIfStale() {
+	update.Lock()
+	stale := site != "" && !update.busy && update.latest <= current() && time.Since(update.checked) > 2*time.Minute
+	update.Unlock()
+	if stale {
+		go checkForUpdate()
+	}
 }
 
 func setUpdate(busy bool, message string) {
@@ -79,7 +97,7 @@ func checkForUpdate() {
 		update.Unlock()
 		return
 	}
-	update.busy = true
+	update.busy, update.checked, update.note = true, time.Now(), "Checking…"
 	update.Unlock()
 	defer func() { update.Lock(); update.busy = false; update.Unlock() }()
 
@@ -92,6 +110,7 @@ func checkForUpdate() {
 	}
 	data, err := fetch(site+"/version.json", 1<<16)
 	if err != nil || json.Unmarshal(data, &release) != nil {
+		setNote("Could not check for updates. Connect to the internet.")
 		if outdated() {
 			setUpdate(true, "A new version is out. Connect to the internet, then choose Update now.")
 		}
@@ -103,8 +122,10 @@ func checkForUpdate() {
 	sig, _ := hex.DecodeString(w.Signature)
 	if w.Code <= current() || len(key) != ed25519.PublicKeySize ||
 		!ed25519.Verify(key, []byte(fmt.Sprintf("mirrorlink-windows:%d:%s", w.Code, w.SHA256)), sig) {
+		setNote("You have the latest version.")
 		return
 	}
+	setNote("")
 	update.Lock()
 	update.latest = w.Code
 	update.Unlock()
@@ -144,6 +165,11 @@ func watchForUpdates() {
 	}
 	for {
 		checkForUpdate()
-		time.Sleep(30 * time.Minute)
+		// after a refused or failed update, do not ask Windows again every few minutes
+		if outdated() {
+			time.Sleep(30 * time.Minute)
+		} else {
+			time.Sleep(5 * time.Minute)
+		}
 	}
 }

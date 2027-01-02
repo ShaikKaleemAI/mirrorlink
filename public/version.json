@@ -1,14 +1,14 @@
 {
  "android": {
-  "code": 18,
-  "name": "4.0",
-  "date": "2 Jan 2027, 02:03 IST"
+  "code": 19,
+  "name": "4.1",
+  "date": "2 Jan 2027, 07:12 IST"
  },
  "windows": {
-  "code": 5,
-  "name": "2.1",
-  "date": "2 Jan 2027, 07:00 IST",
-  "sha256": "78fa85aa7785abeba5b4a19b3438d78fb8d7c3ec6625dca6d8a5581ce7804a1b",
-  "signature": "b892d101102a83470d573afbe999f9461083c74af4afecf4d801f076c4ca1b7d2a67d08da838fea8d01c6588bb5d19518124463afe2ca6a9419f184738912000"
+  "code": 6,
+  "name": "2.2",
+  "date": "2 Jan 2027, 07:12 IST",
+  "sha256": "f2c95d14a48206e5bdd901adb23b8947201671fea65dc1b3335dd7d138529572",
+  "signature": "c89d79dd1b6708f4063a2164e5eb5d069851b561d2b5a05ddffc051084ae1f25f4d83d00325856a3a67d3aa1472e18ab857854549e0e7739704522ca934e840e"
  }
 }

@@ -33,6 +33,9 @@ final class Updater {
     private Button button;
     private boolean checking, working, shown, registered, waiting;
     private String site;
+    private boolean asked; // the person pressed "Check for updates" and waits for an answer
+    private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable again = new Runnable() { public void run() { check(site); } };
 
     Updater(Activity app) { this.app = app; }
 
@@ -51,10 +54,27 @@ final class Updater {
 
     boolean outdated() { return latest() > mine(); }
 
+    /** the button: same check, but it says what it found */
+    void checkNow(String from) {
+        asked = true;
+        tell("Checking…");
+        check(from);
+    }
+
+    private void tell(final String message) {
+        app.runOnUiThread(new Runnable() { public void run() { android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_SHORT).show(); } });
+    }
+
+    /** stop looking while the app is not on screen */
+    void pause() { later.removeCallbacks(again); }
+
     /** from = the website the app came from (https), or null when unknown */
     void check(String from) {
         site = from;
         if (outdated()) block();
+        // and look again in a few minutes while the app stays open
+        later.removeCallbacks(again);
+        later.postDelayed(again, 5 * 60 * 1000);
         if (checking || from == null || !from.startsWith("https://")) return;
         checking = true;
         new Thread() { public void run() {
@@ -68,7 +88,12 @@ final class Updater {
                 // remembered, so that going offline does not bring the old version back
                 app.getSharedPreferences("mirrorlink", Context.MODE_PRIVATE).edit().putInt("latest", code).apply();
                 app.runOnUiThread(new Runnable() { public void run() { if (outdated()) block(); } });
-            } catch (Exception e) { android.util.Log.w("MirrorLink", "update check", e); }
+                if (asked && !outdated()) tell("You have the latest version.");
+            } catch (Exception e) {
+                android.util.Log.w("MirrorLink", "update check", e);
+                if (asked) tell("Could not check. Connect to the internet.");
+            }
+            asked = false;
             checking = false;
         } }.start();
     }

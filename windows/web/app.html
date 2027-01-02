@@ -44,6 +44,7 @@ button,input{min-height:48px;width:100%}
   <p class="mute foot">Only connect with your own devices or people you know. Closing this window stops everything.</p>
 </main>
 <p class="mute foot" id="version"></p>
+  <p class="mute" style="text-align:center"><button type="button" id="check">Check for updates</button><br><span id="upnote" role="status"></span></p>
 <script src="/secure.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -110,6 +111,8 @@ $('enter').onsubmit = async e => {
 function showUpdate() {
   const u = info.update;
   $('version').textContent = `Version ${info.version} · updated ${info.built}`;
+  $('upnote').textContent = u.note || '';
+  $('check').onclick = () => fetch(`/app/update?key=${info.key}`, { method: 'POST' });
   $('old').classList.toggle('hidden', !u.required);
   $('main').classList.toggle('hidden', u.required);
   $('state').textContent = u.message;

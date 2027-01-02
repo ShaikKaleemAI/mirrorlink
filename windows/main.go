@@ -153,6 +153,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}
 	switch path {
 	case "/app/info":
+		checkIfStale()
 		host, _ := os.Hostname()
 		answer(w, map[string]any{"name": host, "addresses": addresses(), "key": appKey, "helper": code,
 			"version": version, "built": built, "anywhere": isAnywhere(), "update": updateState()})
