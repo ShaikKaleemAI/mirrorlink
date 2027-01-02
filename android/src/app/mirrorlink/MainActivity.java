@@ -190,12 +190,6 @@ public class MainActivity extends Activity {
         TextView version = label(updater.label(), 12, MUTE, false);
         version.setGravity(Gravity.CENTER);
         root.addView(version, spaced());
-        TextView look = label("Check for updates", 14, MUTE, true);
-        look.setGravity(Gravity.CENTER);
-        look.setPadding(0, 24, 0, 24);
-        look.setPaintFlags(look.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
-        look.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { updater.checkNow(home()); } });
-        root.addView(look);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);

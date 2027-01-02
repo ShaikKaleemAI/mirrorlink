@@ -30,18 +30,19 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 .bar{position:relative;z-index:5;display:flex;gap:6px;padding:6px calc(6px + env(safe-area-inset-right)) 6px 6px;overflow-x:auto;background:var(--bg);flex:none}
 .bar button,.bar select{flex:none;padding:8px 11px;font-size:13px}
 #kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px}
+#stats:not(.on){display:none}
 #stats{position:absolute;left:8px;bottom:8px;font-size:11px;background:#0009;padding:3px 8px;border-radius:6px;pointer-events:none}
 #again{position:absolute;left:50%;top:44px;transform:translateX(-50%);white-space:nowrap;background:#000b;padding:4px 14px;border-radius:20px;font-size:13px;pointer-events:none}
 @media (orientation:landscape) and (max-height:500px){.bar{padding:3px 6px}.bar button,.bar select{padding:4px 9px}}
 #rail{position:absolute;right:6px;top:4px;display:flex;gap:6px;z-index:5}
 #rail button{width:36px;height:36px;padding:0;font-size:16px;border-radius:50%;background:#151923cc}
 #rail button.on{background:var(--acc)}
-.full .bar{display:none}
-#dockL,#dockR{flex:none;display:flex;flex-direction:column;background:var(--bg);touch-action:none;user-select:none;-webkit-user-select:none;padding-bottom:env(safe-area-inset-bottom)}
-#dockL{width:92px;padding:6px;padding-left:max(6px,env(safe-area-inset-left))}
-#dockR{width:clamp(180px,28vw,300px);padding-right:env(safe-area-inset-right)}
-#dockL #buttons{flex:1;flex-direction:column}#dockL #buttons [data-b=left]{flex:2}
-#dockR #pad{padding:6px}#dockTools{display:flex;gap:6px;margin:0 6px 6px}#dockTools button{flex:1;padding:3px;font-size:12px}
+.full .bar{display:none}.full #more:not(.hidden){display:flex}
+.full #rail #railMore{display:inline-block}#rail #railMore{display:none}.docked-pad #rail{display:none}
+#dockR{flex:none;display:flex;flex-direction:column;width:clamp(210px,30vw,320px);background:var(--bg);touch-action:none;user-select:none;-webkit-user-select:none;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) 0}
+#main.left #dockR{order:-1;padding:0 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#dockR #pad{padding:0 6px 6px}#dockR #buttons button{min-height:56px;font-size:14px}
+#dockTools{display:flex;gap:4px;padding:6px}#dockTools button{flex:1;min-width:0;min-height:36px;padding:0;font-size:14px}
 .win.docked{display:none!important}
 #tools button{flex:1}
 .phonebar{position:relative;z-index:5;display:flex;gap:6px;padding:5px 6px;background:var(--bg);flex:none;touch-action:manipulation}
@@ -52,7 +53,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 .full #nav{padding-bottom:max(5px,env(safe-area-inset-bottom))}
 @media (orientation:landscape) and (max-height:500px){.phonebar{padding:2px 6px}.phonebar button{padding:3px 2px}#nav button{font-size:14px}#nav span{display:inline;margin-left:5px}}
 .desktop #cursor{display:none}
-#cursor{position:absolute;left:0;top:0;width:14px;height:20px;pointer-events:none;will-change:transform;transform-origin:0 0;z-index:1}
+#cursor{transition:opacity .15s;position:absolute;left:0;top:0;width:14px;height:20px;pointer-events:none;will-change:transform;transform-origin:0 0;z-index:1}
 #mouseSet{position:fixed;inset:0;background:#0007;display:grid;align-items:end;justify-items:center;z-index:7}
 #mouseSet .card{width:min(440px,100%);max-height:100%;overflow:auto;display:grid;gap:10px;border-radius:20px 20px 0 0}
 #mouseSet h3{margin:0}#mouseSet label{display:block;font-size:14px}#mouseSet output{float:right;color:var(--mute)}
@@ -74,8 +75,10 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
   </div>
   <div id="main">
   <div id="dockL" class="hidden"></div>
-  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="hint" class="hidden"></div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railTurn" class="hidden" aria-label="Rotate picture" title="Rotate picture">⟳</button><button id="railFull" aria-label="Full screen">⛶</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
-  <div id="dockR" class="hidden"><div id="dockTools"><button id="dockSet">⚙ Settings</button><button id="float">⧉ Float</button></div></div>
+  <div id="stage"><video id="v" autoplay playsinline muted></video><div id="paused" class="hidden"><b>Screen is paused</b><span>If the laptop is locked, unlock it there and click Resume sharing. You stay connected.</span></div><div id="stats"></div><svg id="cursor" class="hidden" viewBox="0 0 14 20"><path d="M1 1v15l4-3.5 2.5 6 3-1.3-2.5-5.7H13z" fill="#fff" stroke="#000" stroke-width="1.3"/></svg><span id="perm" class="hidden"></span><div id="again" class="hidden">Reconnecting…</div><div id="hint" class="hidden"></div><div id="rail"><button id="railMouse" aria-label="Mouse">🖱</button><button id="railKey" class="ctl" aria-label="Keyboard">⌨</button><button id="railQ" aria-label="Quality">⚙</button><button id="railTurn" class="hidden" aria-label="Rotate picture" title="Rotate picture">⟳</button><button id="railFull" aria-label="Full screen">⛶</button><button id="railMore" aria-label="More">⋯</button></div><button id="sound" class="primary">🔊 Tap for sound</button></div>
+  <div id="dockR" class="hidden"><div id="dockTools">
+    <button id="dockKey" class="ctl" aria-label="Keyboard">⌨</button><button id="dockQ" aria-label="Quality">HD</button><button id="dockTurn" class="hidden" aria-label="Rotate picture">⟳</button><button id="dockSide" aria-label="Move mouse panel to the other side">⇄</button><button id="dockSet" aria-label="Mouse settings">⚙</button><button id="dockMore" aria-label="More">⋯</button><button id="dockHide" aria-label="Hide mouse panel">✕</button>
+  </div></div>
   </div>
   <div id="nav" class="phonebar hidden" aria-label="Phone buttons">
     <button data-nav="recents">≡<span>Menu</span></button><button data-nav="home">●<span>Home</span></button><button data-nav="back">◀<span>Back</span></button>
@@ -104,6 +107,8 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
     <label class="row"><span>Acceleration<small>A fast swipe moves farther</small></span><input type="checkbox" data-opt="accel"></label>
     <label class="row"><span>Tap to click<small>Tap, two-finger tap and double-tap drag</small></span><input type="checkbox" data-opt="tapClick"></label>
     <label class="row"><span>Reverse scrolling<small>Content follows your fingers the other way</small></span><input type="checkbox" data-opt="reverse"></label>
+    <label class="row"><span>Mouse panel on the left<small>For left-handed use, when the phone is sideways</small></span><input type="checkbox" data-opt="left"></label>
+    <label class="row"><span>Connection details<small>Quality and delay figures on the picture</small></span><input type="checkbox" data-opt="stats"></label>
     <label class="row"><span>Left-handed buttons<small>Puts left click on the right side</small></span><input type="checkbox" data-opt="swap"></label>
     <label class="row"><span>Scroll strip<small>The bar beside the mouse pad</small></span><input type="checkbox" data-opt="wheel"></label>
     <label class="row"><span>Vibration<small>A short buzz on clicks and keys</small></span><input type="checkbox" data-opt="buzz"></label>
@@ -280,11 +285,18 @@ function send(m) {
     mx += m.dx; my += m.dy;
     // draw our pointer at once, without waiting for the video
     cur = { x: Math.min(1, Math.max(0, cur.x + m.dx)), y: Math.min(1, Math.max(0, cur.y + m.dy * (v.videoWidth || 16) / (v.videoHeight || 9))) };
-    drawCursor(); return sendPointer();
+    drawCursor(); showPointer(); return sendPointer();
   }
-  if (m.t === 'move') { absolute = true; drawCursor(); return sendPointer(); }
+  if (m.t === 'move') { absolute = true; drawCursor(); showPointer(); return sendPointer(); }
   if (m.t === 'down' || m.t === 'up') m[absolute ? 'a' : 'p'] = pointer();
   put(dc, m);
+}
+let pointerT, lag = 300;
+// the laptop's own pointer is in the picture, a moment behind: once it has caught up, show only that one
+function showPointer() {
+  const el = $('cursor');
+  el.style.opacity = 1; clearTimeout(pointerT);
+  if (!phoneState?.phone) pointerT = setTimeout(() => (el.style.opacity = 0), Math.min(2500, 250 + lag));
 }
 function drawCursor() {
   const b = box(), el = $('cursor');
@@ -517,7 +529,7 @@ $('pad').addEventListener('contextmenu', e => e.preventDefault());
 $('ask').onclick = () => { send({ t: 'ask' }); $('ask').textContent = 'Waiting for approval…'; };
 
 /* ---- mouse settings, remembered on this phone ---- */
-const DEFAULTS = { speed: 1, scroll: 1, size: 1, accel: true, tapClick: true, reverse: false, swap: false, wheel: true, buzz: true };
+const DEFAULTS = { speed: 1, scroll: 1, size: 1, accel: true, tapClick: true, reverse: false, swap: false, wheel: true, buzz: true, left: false, stats: false };
 let opt = { ...DEFAULTS };
 function buzz(ms) { if (opt.buzz) navigator.vibrate?.(ms); }
 function applyOpt() {
@@ -527,6 +539,8 @@ function applyOpt() {
   });
   $('buttons').classList.toggle('swap', opt.swap);
   $('wheel').classList.toggle('hidden', !opt.wheel);
+  $('main').classList.toggle('left', opt.left);
+  $('stats').classList.toggle('on', opt.stats);
   drawCursor();
 }
 $('mouseSet').oninput = e => {
@@ -561,7 +575,7 @@ const layout = () => document.querySelectorAll('.win').forEach(w => place(w, sto
 function arrange() {
   stage.classList.toggle('top', innerHeight > innerWidth && [...document.querySelectorAll('.win')].some(w => !w.classList.contains('hidden') && !w.classList.contains('fold') && !w.classList.contains('docked')));
 }
-function showWin(id, on) { $(id).classList.toggle('hidden', !on); if (id === 'padWin') floatPad = false; sync(); if (on) front($(id)); }
+function showWin(id, on) { $(id).classList.toggle('hidden', !on); sync(); if (on) front($(id)); }
 const front = win => document.querySelectorAll('.win').forEach(w => (w.style.zIndex = w === win ? 4 : 3));
 function dragger(el, win, apply) {
   let from;
@@ -626,22 +640,32 @@ function watchPicture() {
 }
 
 /* ---- full screen: sideways, the mouse sits beside the picture instead of over it ---- */
-let floatPad = false;
 const isFull = () => !!document.fullscreenElement || $('app').classList.contains('immersive');
+// a phone held sideways gets the big picture with the mouse panel beside it, without pressing anything
+const sideways = () => !document.body.classList.contains('desktop') && innerWidth > innerHeight && innerHeight <= 500;
 function sync() {
   const open = !$('padWin').classList.contains('hidden');
-  const dock = open && isFull() && innerWidth > innerHeight && !floatPad;
+  const full = isFull() || sideways();
+  const dock = open && full && innerWidth > innerHeight;
   const pad = $('pad'), buttons = $('buttons');
-  $('app').classList.toggle('full', isFull());
-  if (dock) { $('dockR').prepend(pad); $('dockL').append(buttons); }
-  else { $('padWin').insertBefore(pad, $('padWin').querySelector('.grip')); pad.insertBefore(buttons, $('locked')); }
-  $('dockL').classList.toggle('hidden', !dock); $('dockR').classList.toggle('hidden', !dock);
+  $('app').classList.toggle('full', full);
+  $('app').classList.toggle('docked-pad', dock);
+  if (dock) $('dockR').append(pad);
+  else $('padWin').insertBefore(pad, $('padWin').querySelector('.grip'));
+  if (buttons.parentNode !== pad) pad.insertBefore(buttons, $('locked'));
+  $('dockR').classList.toggle('hidden', !dock);
   $('padWin').classList.toggle('docked', dock);
+  $('dockTurn').classList.toggle('hidden', $('railTurn').classList.contains('hidden'));
   $('railMouse').classList.toggle('on', open);
   $('railKey').classList.toggle('on', !$('kbWin').classList.contains('hidden'));
   arrange();
 }
-$('float').onclick = () => { floatPad = true; sync(); };
+$('dockKey').onclick = () => $('kbBtn').click();
+$('dockQ').onclick = () => $('qBtn').click();
+$('dockTurn').onclick = () => $('railTurn').click();
+$('dockMore').onclick = $('railMore').onclick = () => $('moreBtn').click();
+$('dockHide').onclick = () => showWin('padWin', false);
+$('dockSide').onclick = () => { opt.left = !opt.left; store.set('mouse', opt); applyOpt(); };
 document.addEventListener('fullscreenchange', () => { z = 1; tx = ty = 0; apply(); sync(); setTimeout(() => { layout(); sync(); }, 300); });
 sync();
 
@@ -755,6 +779,7 @@ setInterval(async () => {
   const shown = (vid.jitterBufferEmittedCount || 0) - (last?.n || 0);
   const delay = last && shown > 0 ? Math.round(((vid.jitterBufferDelay || 0) - last.d) * 1000 / shown) : 0;
   last = { b: vid.bytesReceived, t: vid.timestamp, n: vid.jitterBufferEmittedCount || 0, d: vid.jitterBufferDelay || 0 };
+  lag = delay + Math.round((pair?.currentRoundTripTime || 0) * 1000) + 100;
   keepUp(delay, Math.round((pair?.currentRoundTripTime || 0) * 1000));
   const codec = s.get(vid.codecId)?.mimeType?.split('/')[1] || '';
   const relay = pair && s.get(pair.localCandidateId)?.candidateType === 'relay';

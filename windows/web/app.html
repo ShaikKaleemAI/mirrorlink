@@ -9,6 +9,7 @@ button,input{min-height:48px;width:100%}
 #short{text-align:center;font:700 22px ui-monospace,monospace;letter-spacing:3px;text-transform:uppercase}
 .foot{text-align:center;font-size:12px}
 </style></head><body>
+<p id="checking" class="mute hidden" role="status" style="text-align:center">Checking for updates…</p>
 <main id="old" class="hidden">
   <h2>Update required</h2>
   <p class="mute" id="state"></p>
@@ -44,7 +45,6 @@ button,input{min-height:48px;width:100%}
   <p class="mute foot">Only connect with your own devices or people you know. Closing this window stops everything.</p>
 </main>
 <p class="mute foot" id="version"></p>
-  <p class="mute" style="text-align:center"><button type="button" id="check">Check for updates</button><br><span id="upnote" role="status"></span></p>
 <script src="/secure.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -108,13 +108,15 @@ $('enter').onsubmit = async e => {
     try { const { link } = await unseal(key, 'c', m.box); location.href = `/view#${link}`; } catch { say('That code did not work.'); }
   };
 };
+const opened = Date.now();
 function showUpdate() {
   const u = info.update;
   $('version').textContent = `Version ${info.version} · updated ${info.built}`;
-  $('upnote').textContent = u.note || '';
-  $('check').onclick = () => fetch(`/app/update?key=${info.key}`, { method: 'POST' });
+  // nothing can be used until we know this version is still current (a few seconds at most, none when offline)
+  const checking = !u.answered && !u.required && Date.now() - opened < 6000;
+  $('checking').classList.toggle('hidden', !checking);
   $('old').classList.toggle('hidden', !u.required);
-  $('main').classList.toggle('hidden', u.required);
+  $('main').classList.toggle('hidden', u.required || checking);
   $('state').textContent = u.message;
   $('update').disabled = u.busy;
   $('update').onclick = () => fetch(`/app/update?key=${info.key}`, { method: 'POST' });
@@ -122,6 +124,7 @@ function showUpdate() {
 (async () => {
   info = await (await fetch('/app/info')).json();
   showUpdate();
+  const soon = setInterval(() => { showUpdate(); if (info.update.answered || Date.now() - opened > 6500) clearInterval(soon); else fetch('/app/info').then(r => r.json()).then(i => (info = { ...info, ...i })).catch(() => {}); }, 300);
   setInterval(async () => { try { info = { ...info, ...await (await fetch('/app/info')).json() }; showUpdate(); } catch {} }, 2000);
   $('tabNear').onclick = () => choose(true);
   $('tabAny').onclick = () => choose(false);

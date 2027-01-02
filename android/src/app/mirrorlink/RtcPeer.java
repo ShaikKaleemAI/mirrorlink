@@ -52,7 +52,12 @@ final class RtcPeer implements Host.Peer {
                     .setSampleRate(48000).setUseStereoInput(true)
                     .setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false)
                     .createAudioDeviceModule();
+            // a phone's own hotspot is not a "network" Android reports, and the network monitor then refuses to use it:
+            // without the monitor every address the phone has is offered, the hotspot's included
+            PeerConnectionFactory.Options options = new PeerConnectionFactory.Options();
+            options.disableNetworkMonitor = true;
             factory = PeerConnectionFactory.builder()
+                    .setOptions(options)
                     .setAudioDeviceModule(audio)
                     .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), true, true))
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))

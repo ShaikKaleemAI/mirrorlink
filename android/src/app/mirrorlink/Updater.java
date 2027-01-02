@@ -33,7 +33,8 @@ final class Updater {
     private Button button;
     private boolean checking, working, shown, registered, waiting;
     private String site;
-    private boolean asked; // the person pressed "Check for updates" and waits for an answer
+    private android.app.Dialog gate; // in the way until we know this version is still current
+    private boolean gated;
     private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable again = new Runnable() { public void run() { check(site); } };
 
@@ -54,16 +55,10 @@ final class Updater {
 
     boolean outdated() { return latest() > mine(); }
 
-    /** the button: same check, but it says what it found */
-    void checkNow(String from) {
-        asked = true;
-        tell("Checking…");
-        check(from);
-    }
-
-    private void tell(final String message) {
-        app.runOnUiThread(new Runnable() { public void run() { android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_SHORT).show(); } });
-    }
+    private final Runnable open = new Runnable() { public void run() {
+        if (gate != null && !app.isFinishing()) try { gate.dismiss(); } catch (IllegalArgumentException ignored) { }
+        gate = null;
+    } };
 
     /** stop looking while the app is not on screen */
     void pause() { later.removeCallbacks(again); }
@@ -77,6 +72,12 @@ final class Updater {
         later.postDelayed(again, 5 * 60 * 1000);
         if (checking || from == null || !from.startsWith("https://")) return;
         checking = true;
+        if (!gated) { // once for each start of the app: nothing is usable until the answer, or 6 seconds without one
+            gated = true;
+            gate = new android.app.AlertDialog.Builder(app).setMessage("Checking for updates…").setCancelable(false).create();
+            gate.show();
+            later.postDelayed(open, 6000);
+        }
         new Thread() { public void run() {
             try {
                 HttpURLConnection c = open(site + "/version.json");
@@ -88,12 +89,10 @@ final class Updater {
                 // remembered, so that going offline does not bring the old version back
                 app.getSharedPreferences("mirrorlink", Context.MODE_PRIVATE).edit().putInt("latest", code).apply();
                 app.runOnUiThread(new Runnable() { public void run() { if (outdated()) block(); } });
-                if (asked && !outdated()) tell("You have the latest version.");
             } catch (Exception e) {
                 android.util.Log.w("MirrorLink", "update check", e);
-                if (asked) tell("Could not check. Connect to the internet.");
             }
-            asked = false;
+            app.runOnUiThread(open);
             checking = false;
         } }.start();
     }

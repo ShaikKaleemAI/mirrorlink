@@ -27,8 +27,8 @@ var update struct {
 	latest  int
 	busy    bool
 	message string
-	note    string    // the answer to "is there anything newer?"
-	checked time.Time // when we last asked
+	checked  time.Time // when we last asked
+	answered bool      // the first question since the start has been answered, one way or another
 }
 
 func current() int { n, _ := strconv.Atoi(build); return n }
@@ -52,13 +52,7 @@ func updateState() map[string]any {
 	required := outdated()
 	update.Lock()
 	defer update.Unlock()
-	return map[string]any{"required": required, "busy": update.busy, "message": update.message, "note": update.note}
-}
-
-func setNote(note string) {
-	update.Lock()
-	update.note = note
-	update.Unlock()
+	return map[string]any{"required": required, "busy": update.busy, "message": update.message, "answered": update.answered || site == ""}
 }
 
 // called while the window is open, so a new release is noticed within minutes and not only at the next start
@@ -97,9 +91,10 @@ func checkForUpdate() {
 		update.Unlock()
 		return
 	}
-	update.busy, update.checked, update.note = true, time.Now(), "Checking…"
+	update.busy, update.checked = true, time.Now()
 	update.Unlock()
-	defer func() { update.Lock(); update.busy = false; update.Unlock() }()
+	answered := func() { update.Lock(); update.answered = true; update.Unlock() }
+	defer func() { update.Lock(); update.busy, update.answered = false, true; update.Unlock() }()
 
 	var release struct {
 		Windows struct {
@@ -110,7 +105,6 @@ func checkForUpdate() {
 	}
 	data, err := fetch(site+"/version.json", 1<<16)
 	if err != nil || json.Unmarshal(data, &release) != nil {
-		setNote("Could not check for updates. Connect to the internet.")
 		if outdated() {
 			setUpdate(true, "A new version is out. Connect to the internet, then choose Update now.")
 		}
@@ -122,13 +116,12 @@ func checkForUpdate() {
 	sig, _ := hex.DecodeString(w.Signature)
 	if w.Code <= current() || len(key) != ed25519.PublicKeySize ||
 		!ed25519.Verify(key, []byte(fmt.Sprintf("mirrorlink-windows:%d:%s", w.Code, w.SHA256)), sig) {
-		setNote("You have the latest version.")
 		return
 	}
-	setNote("")
 	update.Lock()
 	update.latest = w.Code
 	update.Unlock()
+	answered()
 	os.MkdirAll(filepath.Dir(requiredFile()), 0o700)
 	os.WriteFile(requiredFile(), []byte(strconv.Itoa(w.Code)), 0o600)
 	setUpdate(true, "Downloading the new version…")
