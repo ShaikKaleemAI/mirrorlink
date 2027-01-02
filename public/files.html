@@ -1,0 +1,460 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>File share - MirrorLink</title><link rel="stylesheet" href="/style.css">
+<style>
+main{max-width:460px;margin:auto;padding:20px 16px 40px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+section{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+header{display:flex;gap:12px;align-items:center}
+.big{display:grid;gap:2px;place-content:center;text-align:center;min-height:104px;border-radius:16px;border:0;color:#fff;font-size:26px;cursor:pointer}
+.big small{font-size:14px;font-weight:400}
+.send{background:#1d5fd1}.recv{background:#0b7a5c}
+button,.btn,input:not([type=file]){min-height:48px}
+label.btn{display:grid;place-content:center;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600;cursor:pointer}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+#qr{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;width:min(280px,100%);justify-self:center}
+#qr svg{display:block;width:100%;height:auto}
+#short{text-align:center;font:700 28px ui-monospace,monospace;letter-spacing:3px}
+#typed{text-align:center;text-transform:uppercase;letter-spacing:3px;font-weight:700;width:100%}
+video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#10151f;border-radius:14px}
+#state,#sendState{text-align:center;font-weight:600}
+ul{list-style:none;padding:0;display:grid;gap:8px}
+li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:4px;overflow-wrap:anywhere}
+li .btn{display:grid;place-content:center;background:var(--acc);color:#fff;border-radius:10px;text-decoration:none;min-height:44px}
+progress{width:100%}
+#devices{display:grid;gap:8px}
+</style></head><body>
+<main>
+  <header><button id="back" type="button">Back</button><h2 id="title">File share</h2></header>
+
+  <section id="home">
+    <label class="big send" for="pick">Send<small>Choose files and show a QR code</small></label>
+    <input id="pick" type="file" multiple>
+    <button type="button" class="big recv" id="receive">Receive<small>Scan the sender's QR code</small></button>
+    <p class="mute" id="where"></p>
+  </section>
+
+  <section id="send" class="hidden">
+    <p class="mute">On the other device, open File share, tap Receive and scan this.</p>
+    <div id="qr"></div>
+    <p class="mute" style="text-align:center">or type this code</p>
+    <p id="short"></p>
+    <p id="sendState" role="status">Starting…</p>
+    <ul id="sendFiles"></ul>
+    <ul id="people"></ul>
+    <p class="mute">Anyone with this QR or code gets these files. Keep this screen open until they are sent.</p>
+    <button type="button" class="danger" id="stop">Stop sending</button>
+  </section>
+
+  <section id="recv" class="hidden">
+    <div id="find">
+      <section>
+        <video id="cam" autoplay muted playsinline></video>
+        <label class="btn" for="photo">Scan a photo of the QR code</label>
+        <input id="photo" type="file" accept="image/*">
+        <div id="devices" class="hidden"></div>
+        <form id="enter"><section>
+          <input id="typed" placeholder="Or enter the code" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Code shown by the sender">
+          <button class="primary">Receive with code</button>
+        </section></form>
+      </section>
+    </div>
+    <p id="state" role="status"></p>
+    <ul id="recvFiles"></ul>
+  </section>
+</main>
+<script src="/secure.js"></script>
+<script src="/qr.js"></script>
+<script src="/jsqr.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const app = window.MLApp; // the Android app's helper: nearby addresses and saving files
+const DIRECT_CHUNK = 48 * 1024, RELAY_CHUNK = 32 * 1024;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const human = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const toB64 = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const LINK = /^#([a-f0-9]{32})\.([a-f0-9]{16})\.([a-f0-9]{64})$/;
+
+let config = { ice: [] }, nearby = false, winKey = '';
+const ready = (async () => {
+  config = await (await fetch('/config')).json();
+  nearby = !!config.nearby || (!!app && location.hostname === '127.0.0.1');
+  if (config.app) winKey = (await (await fetch('/app/info')).json()).key; // the Windows app
+  if (nearby) { document.body.classList.add('offline'); $('where').textContent = 'Nearby: no internet needed. Both devices on the same Wi-Fi or hotspot.'; }
+  else $('where').textContent = 'Anywhere: uses the internet. Files are encrypted and not stored.';
+})();
+
+// where the QR code points to
+function base() {
+  if (app && nearby) { const a = app.address(); return a ? 'http://' + a : ''; }
+  return config.base || location.origin;
+}
+// nearby: which device our own /ws connection is passed on to ('' = this one)
+async function target(address) {
+  if (!nearby) return true;
+  if (app) return app.setTarget(address);
+  return (await fetch(`/app/target?key=${winKey}&to=${encodeURIComponent(address)}`, { method: 'POST' })).ok;
+}
+
+/* a connection to the relay that comes back by itself */
+function link(hello, on) {
+  const l = { ws: null, closed: false };
+  (function open() {
+    const ws = (l.ws = new WebSocket(socketURL()));
+    ws.onopen = async () => ws.send(JSON.stringify(await hello()));
+    ws.onmessage = e => on(JSON.parse(e.data));
+    ws.onclose = () => { if (!l.closed) { on({ type: 'offline' }); setTimeout(() => l.closed || open(), 1500); } };
+  })();
+  l.say = m => l.ws.readyState === 1 && l.ws.send(JSON.stringify(m));
+  l.close = () => { l.closed = true; l.ws.close(); };
+  return l;
+}
+async function binSeal(key, bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  const out = new Uint8Array(12 + body.length); out.set(iv); out.set(body, 12); return out;
+}
+const binOpen = async (key, u) => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12) }, key, u.subarray(12)));
+
+let awake;
+async function stayAwake() { try { awake = await navigator.wakeLock.request('screen'); } catch {} }
+function view(id, title) {
+  for (const s of ['home', 'send', 'recv']) $(s).classList.toggle('hidden', s !== id);
+  $('title').textContent = title;
+}
+async function leave() {
+  await ready; app?.sharing(false);
+  if ($('home').classList.contains('hidden')) location.href = '/files';
+  else if (app) app.close();
+  else location.href = config.app ? '/app' : '/';
+}
+$('back').onclick = () => { sending?.stop(); leave(); };
+
+/* ============ Send ============ */
+let sending;
+async function send(files) {
+  if (!files.length || sending) return;
+  await ready; stopCamera(); view('send', 'Send'); stayAwake();
+  const room = randomHex(16), owner = randomHex(16), kid = randomHex(8), secret = randomHex(32), key = await importKey(secret);
+  const id = `${room}.${kid}.${secret}`, short = newShortCode(), typed = await fromCode(short);
+  await target('');
+  app?.sharing(true); // lets the other device reach this phone
+  const address = base();
+  if (!address) { $('sendState').textContent = 'Join a Wi-Fi or turn on your hotspot, then try again.'; return; }
+  const url = `${address}/files#${id}`;
+  const q = qrcode(0, 'M'); q.addData(url); q.make();
+  $('qr').innerHTML = q.createSvgTag({ scalable: true, margin: 0 });
+  $('qr').dataset.link = url;
+  $('short').textContent = showCode(short);
+  $('sendFiles').replaceChildren(...files.map(f => { const li = el('li'); li.append(el('b', '', f.name), el('span', 'mute', human(f.size))); return li; }));
+  const total = files.reduce((a, f) => a + f.size, 0) || 1, guests = new Map();
+  let queue = Promise.resolve(), slot = 0;
+  const waiting = () => guests.size ? 'Sending' : 'Waiting for the other device';
+
+  const server = link(async () => ({ type: 'host', room, owner }), m => {
+    queue = queue.then(async () => {
+      if (m.type === 'ready') {
+        $('sendState').textContent = waiting();
+        server.say({ type: 'code', id: typed.id, box: await seal(typed.key, 'c1', 'c', { link: id }) });
+      } else if (m.type === 'offline') { for (const g of [...guests.keys()]) drop(g); $('sendState').textContent = 'Reconnecting…'; }
+      else if (m.type === 'join') { const hello = await unseal(key, 'v', m.box).catch(() => null); if (hello) add(m.id); }
+      else if (m.type === 'left') drop(m.id);
+      else if (m.type === 'signal') { const g = guests.get(m.id), msg = g && await unseal(key, 'v', m.box).catch(() => null); if (msg) handle(g, msg); }
+    }).catch(e => console.error(e));
+  });
+
+  function add(gid) {
+    const li = el('li'), info = el('span', 'mute', 'Connected'), bar = el('progress');
+    bar.max = total; bar.value = 0;
+    li.append(el('b', '', 'Receiver'), info, bar); $('people').append(li);
+    const g = { id: gid, li, info, bar, job: 0, acked: 0, pc: null, dc: null, early: [] };
+    guests.set(gid, g);
+    $('sendState').textContent = 'Sending';
+    reply(g, { t: 'files', ice: config.ice, files: files.map(f => ({ name: f.name, size: f.size, type: f.type })) });
+  }
+  function drop(gid) {
+    const g = guests.get(gid); if (!g) return;
+    g.job = -1; g.pc?.close(); guests.delete(gid);
+    if (!g.finished) g.li.remove();
+    if (!guests.size && !$('sendState').textContent.startsWith('Sent')) $('sendState').textContent = waiting();
+  }
+  const reply = async (g, m) => server.say({ type: 'signal', id: g.id, box: await seal(key, kid, 'h', m) });
+
+  async function handle(g, m) {
+    if (m.t === 'offer' && window.RTCPeerConnection) {
+      const pc = (g.pc = new RTCPeerConnection({ iceServers: config.ice }));
+      pc.onicecandidate = e => e.candidate && reply(g, { t: 'ice', c: e.candidate.toJSON() });
+      pc.ondatachannel = e => { g.dc = e.channel; g.dc.onmessage = async ev => handle(g, JSON.parse(ev.data)); };
+      await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+      for (const c of g.early.splice(0)) pc.addIceCandidate(c).catch(() => {});
+      await pc.setLocalDescription();
+      reply(g, { t: 'answer', sdp: pc.localDescription.sdp });
+    } else if (m.t === 'ice') {
+      if (g.pc?.remoteDescription) g.pc.addIceCandidate(m.c).catch(() => {}); else g.early.push(m.c);
+    } else if (m.t === 'get' && files[m.i]) stream(g, m);
+    else if (m.t === 'ack' && m.n === g.job) {
+      g.acked = m.at;
+      g.bar.value = files.slice(0, g.i).reduce((a, f) => a + f.size, 0) + m.at;
+      g.info.textContent = `${files[g.i].name} · ${Math.floor(100 * g.bar.value / total)}%`;
+    } else if (m.t === 'all') { g.finished = true; g.bar.value = total; g.info.textContent = 'Received everything'; $('sendState').textContent = 'Sent'; }
+  }
+
+  // send one file from wherever the receiver has got to; a newer request replaces this one
+  async function stream(g, { i, from, n, via }) {
+    const f = files[i], direct = via === 'direct', step = direct ? DIRECT_CHUNK : RELAY_CHUNK;
+    g.job = n; g.i = i; g.acked = from;
+    for (let off = from; off < f.size; ) {
+      while (g.job === n && (off - g.acked > (direct ? 4 : 1) * 1048576 || (direct ? g.dc?.bufferedAmount : server.ws.bufferedAmount) > 2e6)) await sleep(8);
+      if (g.job !== n) return;
+      let data;
+      try { data = new Uint8Array(await f.slice(off, off + step).arrayBuffer()); }
+      catch { g.info.textContent = 'Could not read ' + f.name + '. Choose it again.'; return reply(g, { t: 'unreadable' }); }
+      if (direct) {
+        const plain = new Uint8Array(12 + data.length), head = new DataView(plain.buffer);
+        head.setUint32(0, n); head.setFloat64(4, off); plain.set(data, 12);
+        const box = await binSeal(key, plain);
+        if (g.job !== n || g.dc?.readyState !== 'open') return;
+        g.dc.send(box);
+      } else {
+        const now = Date.now(); slot = Math.max(now, slot + 7); // the relay allows a limited number of messages a second
+        if (slot > now) await sleep(slot - now);
+        if (g.job !== n) return;
+        await reply(g, { t: 'chunk', n, off, d: toB64(data) });
+      }
+      off += data.length;
+    }
+  }
+
+  sending = { stop() { server.close(); for (const g of [...guests.keys()]) drop(g); app?.sharing(false); sending = null; } };
+}
+$('pick').onchange = e => { const files = [...e.target.files]; e.target.value = ''; send(files); };
+$('stop').onclick = () => { sending?.stop(); location.href = '/files'; };
+addEventListener('beforeunload', e => { if (sending && !app) e.preventDefault(); });
+
+/* ============ Receive: find the sender ============ */
+let camera, busy = false;
+const canvas = document.createElement('canvas');
+const stopCamera = () => { camera?.getTracks().forEach(t => t.stop()); camera = null; };
+function read(source, w, h, size) {
+  const k = Math.min(1, size / Math.max(w, h));
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return jsQR(g.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)?.data;
+}
+const local = h => /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01])|169\.254|127\.0)\.\d+\.\d+(:\d+)?$/.test(h);
+// a scanned QR: follow it only if it is one of ours
+async function scanned(text) {
+  let u; try { u = new URL(text); } catch {}
+  const say = t => { $('state').textContent = t; return false; };
+  if (!u || !LINK.test(u.hash) && u.pathname !== '/view') return say('That is not a MirrorLink code.');
+  if (u.pathname === '/view' && u.origin === location.origin) { stopCamera(); location.href = u.href; return true; }
+  if (u.pathname !== '/files' || !LINK.test(u.hash)) return say('That is not a file share code.');
+  if (u.protocol === 'http:' && local(u.host) && u.origin !== location.origin) {
+    if (!nearby) return say('That is a nearby code. Open the MirrorLink app, choose Nearby, then File share.');
+    if (!(await target(u.host === base().replace('http://', '') ? '' : u.host))) return say('That device is not on your network.');
+  } else {
+    if (nearby) return say('That is an internet code. Go back and choose Anywhere.');
+    if (u.origin !== base() && u.origin !== location.origin) return say('That code belongs to another website.');
+  }
+  receive(u.hash); return true;
+}
+async function scan() {
+  await ready; view('recv', 'Receive'); devices();
+  try {
+    camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1600 } } });
+    $('cam').srcObject = camera; await $('cam').play().catch(() => {});
+    $('state').textContent = "Point the camera at the sender's QR code.";
+  } catch {
+    $('cam').classList.add('hidden');
+    $('state').textContent = 'No camera. Enter the code, or scan a photo of the QR.';
+    return;
+  }
+  (async function look() {
+    if (!camera) return;
+    const v = $('cam'), text = v.videoWidth && !busy && read(v, v.videoWidth, v.videoHeight, 1200);
+    if (text) { busy = true; const ok = await scanned(text); busy = false; if (ok) return; }
+    setTimeout(look, 150);
+  })();
+}
+$('receive').onclick = scan;
+$('photo').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = await createImageBitmap(f).catch(() => null);
+  let text; for (const size of [1000, 600, 1600, 400, 2400]) { text = img && read(img, img.width, img.height, size); if (text) break; }
+  if (text) scanned(text); else $('state').textContent = 'No QR code found in that photo.';
+};
+// nearby without a camera: choose the sender from a list, then type its code
+let chosen = '';
+async function devices() {
+  if (!nearby) return;
+  const box = $('devices'); box.classList.remove('hidden'); box.replaceChildren(el('p', 'mute', 'Looking for nearby senders…'));
+  await sleep(100);
+  const found = app ? JSON.parse(app.peers()) : await (await fetch('/app/peers')).json();
+  const again = el('button', '', 'Search again'); again.type = 'button'; again.onclick = devices;
+  box.replaceChildren(el('p', 'mute', found.length ? "Choose the sender, then enter its code:" : 'No sender found yet.'), ...found.map(p => {
+    const b = el('button', '', p.name); b.type = 'button';
+    b.onclick = () => { chosen = p.address; for (const x of box.querySelectorAll('button')) x.classList.toggle('on', x === b); $('typed').focus(); };
+    if (found.length === 1) { chosen = p.address; b.className = 'on'; }
+    return b;
+  }), again);
+}
+$('typed').oninput = () => { $('typed').value = showCode(cleanCode($('typed').value)); };
+$('enter').onsubmit = async e => {
+  e.preventDefault(); await ready;
+  const code = cleanCode($('typed').value), say = t => ($('state').textContent = t);
+  if (code.length !== 8) return say('The code has 8 letters and numbers.');
+  if (nearby && !chosen) return say('Choose the sender first.');
+  if (!(await target(chosen))) return say('That device is not on your network.');
+  say('Looking for that sender…');
+  const { id, key } = await fromCode(code);
+  const ws = new WebSocket(socketURL()); let answered = false;
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'lookup', id }));
+  ws.onclose = () => answered || say(nearby ? 'Cannot reach that device. Check both are on the same network.' : 'Cannot connect. Check the internet.');
+  ws.onmessage = async ev => {
+    const m = JSON.parse(ev.data); answered = true;
+    if (m.type === 'slow') return say('Too many tries. Wait a minute.');
+    if (m.type !== 'found') return say('No sender has that code.');
+    try { const { link: found } = await unseal(key, 'c', m.box); receive('#' + found); } catch { say('That code did not work.'); }
+  };
+};
+
+/* ============ Receive: the files ============ */
+async function makeSink(index, f) {
+  if (app) { // the app writes straight into the phone's Downloads folder
+    const id = app.save(f.name, f.type || '');
+    if (id < 0) throw new Error('cannot save');
+    return {
+      write(d) { if (!app.chunk(id, toB64(d))) throw new Error('storage full'); },
+      async done() { if (!app.done(id)) throw new Error('cannot save'); return null; },
+    };
+  }
+  try {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('incoming', { create: true });
+    const handle = await dir.getFileHandle(`${Date.now()}-${index}`, { create: true });
+    const out = await handle.createWritable();
+    return { write: d => out.write(d), async done() { await out.close(); return new Blob([await handle.getFile()], { type: f.type }); } };
+  } catch {
+    const parts = [];
+    return { write: d => parts.push(d.slice()), async done() { return new Blob(parts, { type: f.type }); } };
+  }
+}
+let receiving = false;
+async function receive(hash) {
+  if (receiving) return;
+  const parts = LINK.exec(hash); if (!parts) return;
+  receiving = true; await ready; stopCamera(); view('recv', 'Receiving'); stayAwake();
+  $('find').classList.add('hidden');
+  const state = t => ($('state').textContent = t);
+  state('Connecting…');
+  history.replaceState(null, '', '/files');
+  try { await (await navigator.storage.getDirectory()).removeEntry('incoming', { recursive: true }); } catch {}
+  const [, room, kid, secret] = parts, key = await importKey(secret);
+  let files, rows = [], current = 0, got = 0, acked = 0, n = 0, sink, via = '', pc, dc, last = Date.now(), over = false, missing = 0, queue = Promise.resolve();
+  const early = [];
+  const then = job => (queue = queue.then(job).catch(e => { console.error(e); end('Could not save the file. Free some space and try again.'); }));
+
+  const server = link(async () => ({ type: 'join', room, box: await seal(key, kid, 'v', { t: 'hello' }) }), m => then(async () => {
+    if (over) return;
+    if (m.type === 'signal') await handle(await unseal(key, 'h', m.box).catch(() => null));
+    else if (m.type === 'full') end('Too many devices are receiving from this code.');
+    else if (m.type === 'away') {
+      if (!files && ++missing > 2) return end('This code is no longer active. Ask the sender for a new one.');
+      state('Waiting for the sender…');
+    } else if (m.type === 'offline') { via = ''; pc?.close(); pc = dc = null; if (files) state('Reconnecting…'); }
+  }));
+  async function tell(m) {
+    if (via === 'direct' && dc?.readyState === 'open' && (m.t === 'get' || m.t === 'ack' || m.t === 'all')) dc.send(JSON.stringify(m));
+    else server.say({ type: 'signal', box: await seal(key, kid, 'v', m) });
+  }
+  function end(text) {
+    if (over) return;
+    over = true; server.close(); pc?.close(); state(text); app?.abort();
+  }
+  async function handle(m) {
+    if (!m) return;
+    if (m.t === 'files') {
+      if (!files) {
+        files = m.files;
+        for (const f of files) {
+          const li = el('li'), bar = el('progress'), info = el('span', 'mute', human(f.size));
+          bar.max = f.size || 1; bar.value = 0;
+          li.append(el('b', '', f.name), info, bar);
+          rows.push({ li, bar, info }); $('recvFiles').append(li);
+        }
+      }
+      direct(m.ice);
+    } else if (m.t === 'answer' && pc) {
+      await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      for (const c of early.splice(0)) pc.addIceCandidate(c).catch(() => {});
+    } else if (m.t === 'ice') { if (pc?.remoteDescription) pc.addIceCandidate(m.c).catch(() => {}); else early.push(m.c); }
+    else if (m.t === 'chunk') await store(m.n, m.off, fromB64(m.d));
+    else if (m.t === 'unreadable') end('The sender could not read a file. Ask them to choose it again.');
+  }
+  // try device to device first; if the network does not allow it, go through the relay
+  async function direct(ice) {
+    const start = how => then(async () => { if (via || over) return; via = how; await (sink ? ask() : next()); });
+    if (!window.RTCPeerConnection || localStorage.getItem('files-relay')) return start('relay');
+    pc = new RTCPeerConnection({ iceServers: ice });
+    dc = pc.createDataChannel('files'); dc.binaryType = 'arraybuffer';
+    dc.onmessage = e => then(async () => {
+      if (over) return;
+      const plain = await binOpen(key, new Uint8Array(e.data)), head = new DataView(plain.buffer);
+      await store(head.getUint32(0), head.getFloat64(4), plain.subarray(12));
+    });
+    dc.onopen = () => start('direct');
+    pc.onicecandidate = e => e.candidate && tell({ t: 'ice', c: e.candidate.toJSON() });
+    await pc.setLocalDescription();
+    await tell({ t: 'offer', sdp: pc.localDescription.sdp });
+    setTimeout(() => start('relay'), nearby ? 3000 : 6000);
+  }
+  async function next() {
+    while (current < files.length && !files[current].size) await finish(await makeSink(current, files[current]));
+    if (current >= files.length) return;
+    got = acked = 0; sink = await makeSink(current, files[current]); await ask();
+  }
+  async function ask() {
+    if (!sink || over) return;
+    last = Date.now();
+    state(via === 'direct' ? 'Receiving directly from the other device' : 'Receiving');
+    await tell({ t: 'get', i: current, from: got, n: ++n, via });
+  }
+  async function store(num, off, data) {
+    if (!sink || num !== n || off !== got) return; // left over from an earlier request
+    await sink.write(data);
+    got += data.length; last = Date.now();
+    const done = got >= files[current].size;
+    if (done || got - acked >= 256 * 1024) {
+      acked = got; await tell({ t: 'ack', n, at: got });
+      rows[current].bar.value = got;
+      rows[current].info.textContent = `${human(got)} of ${human(files[current].size)}`;
+    }
+    if (done) { const s = sink; sink = null; await finish(s); if (current < files.length) await next(); }
+  }
+  async function finish(s) {
+    const f = files[current], row = rows[current], blob = await s.done();
+    row.bar.remove(); row.info.textContent = human(f.size) + (app ? ' · saved in Downloads' : ' · received');
+    if (blob) {
+      const a = el('a', 'btn', 'Save'); a.href = URL.createObjectURL(blob); a.download = f.name; row.li.append(a);
+      if (files.length === 1) a.click();
+    }
+    current++;
+    if (current < files.length) return;
+    await tell({ t: 'all' });
+    over = true; view('recv', 'Received');
+    state(app ? 'Saved in your Downloads folder.' : files.length === 1 ? 'Tap Save to keep the file.' : 'Tap Save to keep each file.');
+    setTimeout(() => { server.close(); pc?.close(); }, 1500);
+  }
+  // a direct link that went quiet is replaced by the relay, and the file carries on where it stopped
+  const watch = setInterval(() => {
+    if (over) return clearInterval(watch);
+    if (!sink || !via || Date.now() - last < 7000) return;
+    then(async () => { if (via === 'direct') via = 'relay'; await ask(); });
+  }, 2000);
+}
+
+// opened by a phone camera, or by the app's Send / Receive buttons
+const asked = location.hash;
+if (LINK.test(asked)) receive(asked);
+else if (asked === '#receive') scan();
+</script>
+</body></html>

@@ -18,6 +18,7 @@ public class WebActivity extends Activity {
     private PermissionRequest camera;
     private ValueCallback<Uri[]> photo;
     private Uri home;
+    private FileBridge files;
 
     /** the viewer page packed inside the app, for "Nearby" */
     static Local.Pages pages(android.content.Context c) {
@@ -47,6 +48,12 @@ public class WebActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setUserAgentString(s.getUserAgentString() + " MirrorLinkApp");
+        files = new FileBridge(this);
+        web.addJavascriptInterface(files, "MLApp");
+        // saving into Downloads needs a permission only before Android 10
+        if (android.os.Build.VERSION.SDK_INT < 29 && "/files".equals(home.getPath())
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, 3);
         web.setWebViewClient(new WebViewClient() {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { bars(); }
             // only your own website opens in here
@@ -77,7 +84,12 @@ public class WebActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> result, FileChooserParams params) {
                 if (photo != null) photo.onReceiveValue(null);
                 photo = result;
-                try { startActivityForResult(params.createIntent(), 2); }
+                Intent pick = params.createIntent();
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    pick.setType("*/*");
+                    pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try { startActivityForResult(pick, 2); }
                 catch (Exception e) { photo = null; return false; }
                 return true;
             }
@@ -102,7 +114,12 @@ public class WebActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request != 2 || photo == null) return;
-        photo.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        Uri[] chosen = WebChromeClient.FileChooserParams.parseResult(result, data);
+        if (result == RESULT_OK && data != null && data.getClipData() != null) {
+            chosen = new Uri[data.getClipData().getItemCount()];
+            for (int i = 0; i < chosen.length; i++) chosen[i] = data.getClipData().getItemAt(i).getUri();
+        }
+        photo.onReceiveValue(chosen);
         photo = null;
     }
 
@@ -124,6 +141,8 @@ public class WebActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        files.sharing(false);
+        files.abort();
         web.destroy();
         super.onDestroy();
     }

@@ -1,6 +1,10 @@
 # MirrorLink
 Laptop screen and sound on your phone. Open the hosted website, scan the QR, allow. Nothing is stored.
 
+## File share
+
+The first screen of the website and of both apps offers **Screen share** and **File share**. In File share, **Send** shows a QR code and a typed code; **Receive** scans it. Files are encrypted end to end and go directly between the devices when possible, otherwise through the same relay. Nearby mode (apps only) needs no internet. The Android app saves received files in Downloads.
+
 ## Host it (once, nothing to install)
 1. Create a GitHub repository and upload everything in this folder (`server.js` must be at the top level).
 2. On https://render.com choose **New > Blueprint**, pick the repository, and Apply.

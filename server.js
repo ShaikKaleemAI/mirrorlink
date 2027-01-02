@@ -6,7 +6,7 @@ const env = process.env;
 
 const files = {
   '/': ['public/home.html', 'text/html'], '/share': ['public/index.html', 'text/html'],
-  '/phone': ['public/phone.html', 'text/html'],
+  '/phone': ['public/phone.html', 'text/html'], '/files': ['public/files.html', 'text/html'],
   '/jsqr.js': [require.resolve('jsqr'), 'text/javascript'], '/view': ['public/view.html', 'text/html'],
   // what the installed apps look at to update themselves
   '/version.json': ['public/version.json', 'application/json'],

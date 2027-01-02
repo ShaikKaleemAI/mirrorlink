@@ -36,6 +36,9 @@ public class MainActivity extends Activity {
     private LinearLayout tabs, find, found;
     private TextView hintLine, how;
     private boolean searching;
+    private boolean screens; // false: choosing between screen share and file share
+    private LinearLayout choose, controlCard;
+    private Button back;
     private EditText address;
     private String installedFrom; // the website this app was downloaded from
     private Button start, stop, control;
@@ -57,7 +60,7 @@ public class MainActivity extends Activity {
         LinearLayout root = column();
         root.setPadding(dp(16), dp(20), dp(16), dp(32));
         root.addView(label("MirrorLink", 26, TEXT, true));
-        root.addView(label("See, share and control screens between your own devices.", 14, MUTE, false));
+        root.addView(label("Share screens and files between your own devices.", 14, MUTE, false));
 
         tabs = new LinearLayout(this);
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -71,6 +74,23 @@ public class MainActivity extends Activity {
         root.addView(tabs, spaced());
         hintLine = label("", 14, MUTE, false);
         root.addView(hintLine, spaced());
+
+        choose = column();
+        Button screen = button("Screen share", ACCENT);
+        screen.setTextSize(22);
+        screen.setMinHeight(dp(110));
+        screen.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { screens = true; render(); if (isNearby()) search(); } });
+        choose.addView(screen, spaced());
+        Button share = button("File share", 0xff6b3fa0);
+        share.setTextSize(22);
+        share.setMinHeight(dp(110));
+        share.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { shareFiles(); } });
+        choose.addView(share, spaced());
+        choose.addView(label("Send and receive files with a QR code.", 14, MUTE, false), spaced());
+        root.addView(choose, spaced());
+        back = button("Back", SECOND);
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { screens = false; render(); } });
+        root.addView(back, spaced());
 
         find = card(root);
         find.addView(label("View another device", 17, TEXT, true));
@@ -87,7 +107,7 @@ public class MainActivity extends Activity {
         watch = card(root);
         watch.addView(label("View another screen", 17, TEXT, true));
         Button scan = button("Scan QR code", ACCENT);
-        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
+        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/#screen"); } });
         watch.addView(scan, spaced());
         typed = new EditText(this);
         typed.setTextColor(TEXT);
@@ -104,7 +124,7 @@ public class MainActivity extends Activity {
         } });
         watch.addView(connect, spaced());
         Button mine = button("Saved devices and photo scan", SECOND);
-        mine.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/"); } });
+        mine.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browse("/#screen"); } });
         watch.addView(mine, spaced());
 
         setup = card(root);
@@ -156,7 +176,7 @@ public class MainActivity extends Activity {
         peers = column();
         live.addView(peers, spaced());
 
-        LinearLayout c = card(root);
+        LinearLayout c = controlCard = card(root);
         allow = new Switch(this);
         allow.setText("Let others control this phone");
         allow.setTextColor(TEXT);
@@ -367,6 +387,18 @@ public class MainActivity extends Activity {
         if (site != null) startActivity(new Intent(this, WebActivity.class).putExtra("url", site + path));
     }
 
+    private void shareFiles() {
+        if (!isNearby()) { browse("/files"); return; }
+        try { local().target = ""; }
+        catch (java.io.IOException e) { say("Nearby sharing could not start. Close other copies of MirrorLink and try again."); return; }
+        startActivity(new Intent(this, WebActivity.class).putExtra("url", "http://127.0.0.1:" + Local.PORT + "/files"));
+    }
+
+    @Override public void onBackPressed() {
+        if (screens && ShareService.instance == null) { screens = false; render(); }
+        else super.onBackPressed();
+    }
+
     private void toggle() {
         if (ShareService.instance != null) { stopService(new Intent(this, ShareService.class)); return; }
         if (isNearby()) {
@@ -500,13 +532,17 @@ public class MainActivity extends Activity {
         boolean on = host != null;
         stop.setVisibility(on ? View.VISIBLE : View.GONE);
         boolean near = isNearby();
-        watch.setVisibility(on || near ? View.GONE : View.VISIBLE);
-        find.setVisibility(on || !near ? View.GONE : View.VISIBLE);
+        if (ShareService.instance != null) screens = true; // sharing: stay with the screen share page
+        choose.setVisibility(screens || on ? View.GONE : View.VISIBLE);
+        back.setVisibility(screens && !on ? View.VISIBLE : View.GONE);
+        watch.setVisibility(on || near || !screens ? View.GONE : View.VISIBLE);
+        find.setVisibility(on || !near || !screens ? View.GONE : View.VISIBLE);
         tabs.setVisibility(on ? View.GONE : View.VISIBLE);
         hintLine.setVisibility(on ? View.GONE : View.VISIBLE);
         place.setVisibility(on || near || installedFrom != null ? View.GONE : View.VISIBLE);
-        setup.setVisibility(on ? View.GONE : View.VISIBLE);
+        setup.setVisibility(on || !screens ? View.GONE : View.VISIBLE);
         live.setVisibility(on ? View.VISIBLE : View.GONE);
+        controlCard.setVisibility(screens || on ? View.VISIBLE : View.GONE);
         control.setVisibility(View.GONE);
         // on only when control would really work
         allow.setChecked(hasControl() && ShareService.controlAllowed(this) && ControlService.instance != null);

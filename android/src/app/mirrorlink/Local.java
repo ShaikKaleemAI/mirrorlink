@@ -189,6 +189,9 @@ final class Local {
         else if (path.equals("/view")) reply(out, "200 OK", "text/html; charset=utf-8", pages.get("view.html"));
         else if (path.equals("/style.css")) reply(out, "200 OK", "text/css", pages.get("style.css"));
         else if (path.equals("/secure.js")) reply(out, "200 OK", "text/javascript", pages.get("secure.js"));
+        else if (path.equals("/files")) reply(out, "200 OK", "text/html; charset=utf-8", pages.get("files.html"));
+        else if (path.equals("/qr.js")) reply(out, "200 OK", "text/javascript", pages.get("qr.js"));
+        else if (path.equals("/jsqr.js")) reply(out, "200 OK", "text/javascript", pages.get("jsqr.js"));
         else reply(out, "404 Not Found", "text/plain", new byte[0]);
     }
 

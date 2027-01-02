@@ -1,13 +1,14 @@
 #!/bin/sh -e
 # builds MirrorLink-Setup.exe (needs Go and NSIS; run "npm install" in the project folder first)
 cd "$(dirname "$0")"
-cp ../public/index.html ../public/view.html ../public/style.css ../public/secure.js web/
+cp ../public/files.html ../public/index.html ../public/view.html ../public/style.css ../public/secure.js web/
 cp "$(cd .. && node -p "require.resolve('qrcode-generator')")" web/qr.js
-rm -f web/home.html web/jsqr.js
+cp "$(cd .. && node -p "require.resolve('jsqr')")" web/jsqr.js
+rm -f web/home.html
 export GOFLAGS=-mod=mod GOPROXY=off   # the one library used is in third_party/
 # raise BUILD for every release: installed copies with a lower number stop working until they update
-BUILD=9
-NAME=2.5
+BUILD=10
+NAME=2.6
 SITE=${SITE:-https://mirrorlink-pr0z.onrender.com}
 BUILT=$(TZ=Asia/Kolkata date '+%-d %b %Y, %H:%M IST')
 KEY=${UPDATE_KEY:-$HOME/keys/mirrorlink-update.key}   # keep it: updates must be signed with the same key

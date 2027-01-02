@@ -8,6 +8,8 @@ button,input{min-height:48px;width:100%}
 #list button{text-align:left}
 #short{text-align:center;font:700 22px ui-monospace,monospace;letter-spacing:3px;text-transform:uppercase}
 .foot{text-align:center;font-size:12px}
+.pick{display:grid;gap:4px;min-height:120px;place-content:center;border:0;border-radius:16px;background:#1d5fd1;color:#fff;font-size:24px}
+.pick small{font-size:14px;font-weight:400}.pick.files{background:#6b3fa0}.pick:hover:not(:disabled){filter:brightness(1.1)}
 </style></head><body>
 <p id="checking" class="mute hidden" role="status" style="text-align:center">Checking for updates…</p>
 <main id="old" class="hidden">
@@ -16,18 +18,23 @@ button,input{min-height:48px;width:100%}
   <button class="primary" id="update">Update now</button>
 </main>
 <main id="main">
-  <header><h1>MirrorLink</h1><p class="mute">See, share and control screens between your own devices.</p></header>
+  <header><h1>MirrorLink</h1><p class="mute">Share screens and files between your own devices.</p></header>
   <div class="seg" role="tablist" aria-label="How to connect">
     <button type="button" role="tab" id="tabNear">Nearby</button>
     <button type="button" role="tab" id="tabAny">Anywhere</button>
   </div>
   <p class="mute" id="hint"></p>
-  <section class="card">
+  <section id="choose" class="card" style="border:0;padding:0;background:none">
+    <button type="button" class="pick" id="pickScreen">Screen share<small>Share this computer, or view and control another device</small></button>
+    <button type="button" class="pick files" id="pickFiles">File share<small>Send and receive files with a QR code</small></button>
+  </section>
+  <button type="button" id="back" class="hidden">Back</button>
+  <section class="card screen hidden">
     <h3>Share this computer</h3>
     <p class="mute">You get a code, and you approve everyone who connects. Control is built in.</p>
     <button class="primary" id="share">Share my screen</button>
   </section>
-  <section class="card">
+  <section class="card screen hidden">
     <h3>View another device</h3>
     <div id="saved"></div>
     <div id="near" class="card" style="border:0;padding:0">
@@ -130,6 +137,14 @@ function showUpdate() {
   $('tabAny').onclick = () => choose(false);
   $('share').onclick = async () => { await post('target', ''); location.href = `/share#helper=${info.helper}`; };
   $('again').onclick = search;
+  const screens = on => {
+    $('choose').classList.toggle('hidden', on); $('back').classList.toggle('hidden', !on);
+    document.querySelectorAll('.screen').forEach(e => e.classList.toggle('hidden', !on));
+  };
+  $('pickScreen').onclick = () => { history.replaceState(null, '', '/app#screen'); screens(true); };
+  $('back').onclick = () => { history.replaceState(null, '', '/app'); screens(false); };
+  $('pickFiles').onclick = async () => { await post('target', ''); location.href = '/files'; };
+  screens(location.hash === '#screen');
   await choose(near);
 })();
 </script>

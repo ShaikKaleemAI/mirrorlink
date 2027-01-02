@@ -25,6 +25,7 @@ var pages = map[string][2]string{
 	"/share": {"index.html", "text/html"}, "/view": {"view.html", "text/html"},
 	"/app": {"app.html", "text/html"}, "/style.css": {"style.css", "text/css"}, "/secure.js": {"secure.js", "text/javascript"},
 	"/qr.js": {"qr.js", "text/javascript"},
+	"/files": {"files.html", "text/html"}, "/jsqr.js": {"jsqr.js", "text/javascript"},
 }
 
 var (
@@ -197,7 +198,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		targetMu.Unlock()
 		answer(w, map[string]string{"to": t})
 	default:
-		if outdated() && (path == "/share" || path == "/view") {
+		if outdated() && (path == "/share" || path == "/view" || path == "/files") {
 			http.Redirect(w, r, "/app", http.StatusFound)
 			return
 		}
