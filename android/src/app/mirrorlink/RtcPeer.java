@@ -113,14 +113,19 @@ final class RtcPeer implements Host.Peer {
                     if (size[0] == width && size[1] == height) return;
                     width = size[0]; height = size[1];
                     VirtualDisplay d = display();
+                    // let go of the picture buffer first: Android takes a buffer's size when it is attached, and
+                    // resizing under an attached one leaves some phones sending a black picture
+                    d.setSurface(null);
                     helper.setTextureSize(width, height);
                     SurfaceTexture t = helper.getSurfaceTexture();
                     t.setDefaultBufferSize(width, height);
-                    Surface next = new Surface(t);
                     d.resize(width, height, 400);
-                    d.setSurface(next);
                     if (surface != null) surface.release();
-                    surface = next;
+                    surface = new Surface(t);
+                    d.setSurface(surface);
+                    // and once more after the turning animation, in case the first picture came too early
+                    refresh();
+                    helper.getHandler().postDelayed(new Runnable() { public void run() { if (!closed) refresh(); } }, 900);
                 } catch (Exception e) { android.util.Log.e("MirrorLink", "resize", e); }
             } });
         }
