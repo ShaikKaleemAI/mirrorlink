@@ -5,10 +5,10 @@
   "date": "2 Jan 2027, 02:03 IST"
  },
  "windows": {
-  "code": 4,
-  "name": "2.0",
-  "date": "2 Jan 2027, 02:16 IST",
-  "sha256": "834df704a798dbfce9b2ec030d4ee0fca1f503eed8deffa7e63dd66e91068813",
-  "signature": "ddeda6ebed6c84606556931c8c06a4ffe11dbe9ad9b440677c645f92eabc40d837e05c481f5b637ffe2ca61eb77047a659eeaec2440054671f6010da58187003"
+  "code": 5,
+  "name": "2.1",
+  "date": "2 Jan 2027, 07:00 IST",
+  "sha256": "78fa85aa7785abeba5b4a19b3438d78fb8d7c3ec6625dca6d8a5581ce7804a1b",
+  "signature": "b892d101102a83470d573afbe999f9461083c74af4afecf4d801f076c4ca1b7d2a67d08da838fea8d01c6588bb5d19518124463afe2ca6a9419f184738912000"
  }
 }

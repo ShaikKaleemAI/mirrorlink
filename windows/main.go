@@ -131,12 +131,18 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/config":
 		if local(r) && isAnywhere() {
-			answer(w, siteConfig())
+			c := siteConfig()
+			ice, _ := c["ice"].([]any)
+			c["ice"] = append(ice, mediaRelays()...)
+			answer(w, c)
 			return
 		}
 		c := map[string]any{"ice": []any{}, "turn": "ready", "max": maxViewers, "app": true, "nearby": true}
 		if a := addresses(); local(r) && len(a) > 0 {
 			c["base"] = "http://" + a[0]
+		}
+		if local(r) {
+			c["ice"] = mediaRelays()
 		}
 		answer(w, c)
 		return

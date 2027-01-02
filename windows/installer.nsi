@@ -40,6 +40,8 @@ Section
   CreateShortcut "$DESKTOP\MirrorLink.lnk" "$INSTDIR\MirrorLink.exe"
   ; let devices on the same local network reach it, and nothing from farther away
   nsExec::Exec 'netsh advfirewall firewall delete rule name="MirrorLink Offline"'
+  ; and remove any "block" rule Windows made for it earlier, which would win over ours
+  nsExec::Exec 'netsh advfirewall firewall delete rule name=all program="$INSTDIR\MirrorLink.exe"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="MirrorLink Offline" dir=in action=allow program="$INSTDIR\MirrorLink.exe" enable=yes profile=any remoteip=localsubnet'
   WriteRegStr HKLM "${KEY}" "DisplayName" "MirrorLink"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

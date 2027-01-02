@@ -78,6 +78,9 @@ Rebuild with `android/build.sh` (set `SITE` to fill in your address). Keep the k
 `windows/` is a single program with the website, the relay and mouse/keyboard control built in. It opens in its
 own window; closing the window stops everything.
 
+Windows Firewall lets other devices contact MirrorLink itself but not the browser engine inside its window, so the
+app carries a small relay (`windows/media.go`, UDP 47802 and 47810-47999) that only this computer can open.
+
 Build the installer (needs Go and NSIS): `npm install && windows/build.sh`
 
 ## Releasing an update

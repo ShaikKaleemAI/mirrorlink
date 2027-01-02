@@ -6,8 +6,8 @@ cp "$(cd .. && node -p "require.resolve('qrcode-generator')")" web/qr.js
 rm -f web/home.html web/jsqr.js
 export GOFLAGS=-mod=mod GOPROXY=off   # the one library used is in third_party/
 # raise BUILD for every release: installed copies with a lower number stop working until they update
-BUILD=4
-NAME=2.0
+BUILD=5
+NAME=2.1
 SITE=${SITE:-https://mirrorlink-pr0z.onrender.com}
 BUILT=$(TZ=Asia/Kolkata date '+%-d %b %Y, %H:%M IST')
 KEY=${UPDATE_KEY:-$HOME/keys/mirrorlink-update.key}   # keep it: updates must be signed with the same key
