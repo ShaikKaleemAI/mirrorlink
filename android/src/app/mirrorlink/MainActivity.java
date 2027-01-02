@@ -245,7 +245,7 @@ public class MainActivity extends Activity {
         prefs().edit().putBoolean("allowControl", on).apply();
         if (ShareService.instance != null) ShareService.instance.controlSwitched();
         if (on && ControlService.instance == null) {
-            Toast.makeText(this, "Now turn on MirrorLink control here", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, switchedOn() ? "Turn MirrorLink control OFF, then ON again" : "Now turn on MirrorLink control here", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         }
         render();
@@ -416,6 +416,10 @@ public class MainActivity extends Activity {
         updater.check(home());
         if (!updater.outdated() && ShareService.instance == null) search();
         if (!updater.outdated()) askForControl();
+        toldStuck = false;
+        // Android can take a few seconds to start the service: look again before saying anything
+        address.postDelayed(new Runnable() { public void run() { if (!isFinishing()) render(); } }, 1500);
+        address.postDelayed(stuck, 4000);
     }
 
     /** the website this app updates itself from, also while it is using a nearby computer */
@@ -436,7 +440,35 @@ public class MainActivity extends Activity {
         return on != null && on.contains(getPackageName() + "/");
     }
 
-    private boolean askedControl;
+    private boolean askedControl, toldStuck;
+
+    /**
+     * Android's switch is on but the service never started: common after an app update, and on phones that close
+     * apps to save battery. No app can flip that switch itself, so lead the person through it.
+     */
+    private void fixControl() {
+        if (isFinishing() || updater.outdated() || !hasControl() || ControlService.instance != null || !switchedOn()
+                || !ShareService.controlAllowed(this) || toldStuck) return;
+        toldStuck = true;
+        new AlertDialog.Builder(this).setTitle("Control needs a restart")
+                .setMessage("Accessibility shows MirrorLink control as on, but Android has not started it.\n\n"
+                        + "1. Tap Open settings.\n2. Choose MirrorLink control.\n3. Turn it OFF, then ON again.\n\n"
+                        + "If it happens again, tap Keep it running and allow Autostart and no battery limit for MirrorLink.")
+                .setPositiveButton("Open settings", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } })
+                .setNeutralButton("Keep it running", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { keepRunning(); } })
+                .setNegativeButton("Later", null).show();
+    }
+
+    /** Xiaomi and similar have their own "Autostart" list; elsewhere the app's settings page holds the battery limit */
+    private void keepRunning() {
+        try {
+            startActivity(new Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+        } catch (Exception e) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+        }
+    }
 
     /** once each time the app is opened: say what the permission does, then go to where it is turned on */
     private void askForControl() {
@@ -453,8 +485,11 @@ public class MainActivity extends Activity {
         b.show();
     }
 
+    private final Runnable stuck = new Runnable() { public void run() { render(); fixControl(); } };
+
     @Override protected void onPause() {
         super.onPause();
+        address.removeCallbacks(stuck);
         ShareService.onChange = null;
         updater.pause();
     }
@@ -554,7 +589,7 @@ public class MainActivity extends Activity {
             if (offer) b.setPositiveButton("Allow control", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
                 host.answer(r.id, true, true, always.isChecked());
                 if (ControlService.instance == null) {
-                    Toast.makeText(MainActivity.this, "One more step: turn on MirrorLink control", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, switchedOn() ? "Turn MirrorLink control OFF, then ON again" : "One more step: turn on MirrorLink control", Toast.LENGTH_LONG).show();
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                 }
             } });

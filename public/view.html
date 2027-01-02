@@ -68,7 +68,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointe
 #sheet button{text-align:left;padding:10px 14px}#sheet span{display:block;font-size:12px;opacity:.7}
 #sound{position:absolute;left:50%;bottom:16px;transform:translateX(-50%)}
 </style></head><body>
-<div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="go" class="primary hidden" style="padding:14px 40px;font-size:17px">Connect</button><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Connect to another screen</a></div>
+<div id="gate"><h2 id="title">Connecting…</h2><div class="code" id="code"></div><p class="mute" id="sub"></p><button id="retry" class="primary hidden">Try again</button><a href="/" style="color:var(--acc)">Connect to another screen</a></div>
 <div id="app" class="hidden">
   <div id="shade" class="phonebar hidden" aria-label="Notification panel">
     <button data-nav="notifications">▼ Show notifications</button><button data-nav="hide">▲ Hide notifications</button>
@@ -232,7 +232,7 @@ async function connect() {
       media.addTrack(e.track); v.srcObject = media; v.muted = !soundOn;
       v.play().catch(err => { if (err.name !== 'NotAllowedError') return; v.muted = true; v.play().catch(() => {}); $('sound').classList.remove('hidden'); });
       try { e.receiver.jitterBufferTarget = e.track.kind === 'video' ? 0 : 50; } catch {} // picture first, a little buffer for sound
-      if (e.track.kind === 'audio') $('sound').classList.toggle('hidden', soundOn);
+      if (e.track.kind === 'audio') $('sound').classList.toggle('hidden', soundOn && !v.muted);
     };
     peer.ondatachannel = e => {
       if (e.channel.label === 'mv') {
@@ -306,7 +306,7 @@ function drawCursor() {
 let locked = false;
 function explain(d) {
   const device = d.phone ? 'phone' : 'laptop';
-  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? (d.installed ? 'Control is off. On the phone, turn on “Let others control this phone” in the app, and MirrorLink control in Accessibility settings.' : 'This phone has the standard app: watching only. Control needs the control edition.') : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
+  $('why').textContent = held ? 'Control is paused with the screen.' : !d.helper ? (d.phone ? (d.installed ? 'Control is off. On the phone, turn on “Let others control this phone” in the app, and MirrorLink control in Accessibility settings. If it is already on there, turn it off and on again.' : 'This phone has the standard app: watching only. Control needs the control edition.') : 'Control is off. On the laptop, double-click Start-Control and connect the helper.')
     : !d.screen ? 'Control needs "Entire screen". Share again on the laptop.' : `Control is off. Ask, then click Allow on the ${device}.`;
   $('ask').classList.toggle('hidden', held || !d.helper || !d.screen);
   $('ask').textContent = 'Ask for control';
@@ -751,9 +751,10 @@ $('full').onclick = async () => {
 addEventListener('resize', () => { z = 1; tx = ty = 0; apply(); drawCursor(); if (document.activeElement !== kb) { layout(); sync(); } });
 const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
 awake();
-$('go').onclick = () => { $('go').classList.add('hidden'); soundOn = true; awake(); show('Connecting…'); connect(); };
 $('leave').onclick = () => { send({ t: 'leave' }); setTimeout(() => end('Disconnected'), 200); };
-if (resume) connect(); else { show('Connect to this screen?', 'You will see and hear the shared screen.'); $('go').classList.remove('hidden'); }
+// no button to press first: the number to compare appears at once, and the sharing device still has to allow it
+if (!resume) { soundOn = true; show('Connecting…'); }
+connect();
 let last, slow = 0, eased = 0;
 // a phone that cannot keep up shows old pictures: step the quality down by itself until it can
 const LIGHTER = { ultra: 'hd', hd: 'auto', auto: 'saver', smooth: 'saver' };

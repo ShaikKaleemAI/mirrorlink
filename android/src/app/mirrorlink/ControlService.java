@@ -40,8 +40,8 @@ public class ControlService extends AccessibilityService {
     private final Set<String> mods = new HashSet<>();
 
     @Override protected void onServiceConnected() { instance = this; changed(); }
-    @Override public boolean onUnbind(android.content.Intent i) { instance = null; changed(); return super.onUnbind(i); }
-    @Override public void onDestroy() { instance = null; changed(); super.onDestroy(); }
+    @Override public boolean onUnbind(android.content.Intent i) { if (instance == this) instance = null; changed(); return super.onUnbind(i); }
+    @Override public void onDestroy() { if (instance == this) instance = null; changed(); super.onDestroy(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) { } // nothing on the screen is read unless someone types
     @Override public void onInterrupt() { }
 
